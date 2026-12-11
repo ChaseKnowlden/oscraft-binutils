@@ -56,3 +56,24 @@ The first target is little-endian ELF64 on x86-64, matching the oscraft kernel. 
 - [x] Track startup time, throughput, peak memory use, and output size on representative workloads in per-host CI benchmark reports.
 
 **Exit criterion** — A tagged release can be installed from its published artifacts and used to reproduce the documented QEMU/OVMF boot checkpoint. Full oscraft operating-system boot remains tracked in Milestone 3.
+
+## v0.2.0 plan
+
+### First priority — Boot the parent oscraft system
+
+- [ ] Agree on the boot contract with the parent project and pin a revision containing its UEFI loader, kernel entry, and image build. Record the seed toolchain, compiler and linker invocations, object formats, linker scripts, QEMU machine, OVMF firmware, disk layout, and expected serial checkpoints. The parent currently provides the boot ABI. Its loader, kernel, and image build are dependencies for this gate. [Parent oscraft roadmap](https://github.com/ChaseKnowlden/oscraft/blob/main/ROADMAP.md)
+- [ ] Build the real x86-64 ELF kernel from its startup and compiler-emitted objects using oscraft `as` for supported startup sources, `ar`/`ranlib` for static libraries, and `ld` for the final ELF. Use `objcopy` or `strip` where the image build requires them. Verify entry point, VMA and LMA, page alignment, load permissions, and zero-filled BSS against the loader contract.
+- [ ] Put the real PE32+ UEFI loader and ELF kernel on the EFI System Partition and boot the image in QEMU with OVMF. Use the parent's pinned stage-zero LLD for the EFI loader while establishing the first end-to-end boot. Add the limited x64 COFF input and PE32+ EFI output required by the actual loader so the oscraft linker can take over that step. Validate the EFI subsystem, entry RVA, section alignment, and base relocations at a rebased load address.
+- [ ] Add a CI boot gate for the pinned parent revision. Require serial evidence that the original loader exited boot services and the kernel accepted the versioned handoff and reached a controlled shutdown. Include a missing-kernel or invalid-ELF case with the expected loader diagnostic. Keep the existing freestanding fixture as a fast smoke test.
+
+### GNU compatibility work in boot dependency order
+
+1. **Linker scripts and image layout.** Implement the constructs required by the parent scripts, starting with linker-defined symbols and the `PHDRS`, `AT()`/`AT>`, and `MEMORY` features the build uses. Compare entry points, load segments, symbol values, and raw image ranges with the reference linker. Test permission boundaries, BSS, and overflow diagnostics.
+2. **Compiler-produced objects and archives.** Inspect the pinned Rust/LLVM seed output and close the gaps it exposes in relocations, COMDAT selection, and archive group rescans. Add only the x86-64 GNU assembler forms required by startup code and the corresponding disassembly needed to diagnose failures. Verify mixed GNU and Rust links in both directions and compare instruction bytes, relocation records, and executable behavior.
+3. **Boot inspection and debugging.** Extend `readelf`, `objdump`, `objcopy`, and `strip` for the ELF and EFI artifacts and flags exercised by the build. Extend DWARF lookup only where the pinned kernel's debug output requires it. Shared objects, symbol versioning, dynamic linking, and other architectures remain follow-on work.
+
+### Reference baseline and release gate
+
+Use the local Binutils 2.47 source tree at `/Users/chase/dev/projects/original-sources/binutils-2.47` as a behavior reference. Start with `ld/ld.texi` and `ld/testsuite/ld-scripts` for scripts and layout, `ld/testsuite/ld-x86-64` and `gas/doc/c-i386.texi` for x86-64, `ld/emulparams/i386pep.sh` and `ld/testsuite/ld-pe` for PE, and `binutils/doc/binutils.texi` for inspection and conversion. Write original Rust implementations and project fixtures. Keep the GNU 2.42 regression job and add a pinned 2.47 differential job with documented target and emulation settings. Run GNU tools in the reference tests and keep the parent boot build on its own toolchain.
+
+**Release gate** — Build the pinned parent image using the installed v0.2.0 candidate package, boot it through the real loader-to-kernel handoff, and record the toolchain manifest and serial log. Require the ELF and PE paths used by the build, both GNU differential baselines, mixed-toolchain tests, fuzz smoke tests, and native package checks to pass before tagging. Update the compatibility matrix with the verified options and artifact formats.
