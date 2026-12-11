@@ -9,10 +9,10 @@ fi
 cd "$(dirname "$0")"
 prefix=/mnt/lfs/tools
 
-if [ -d bin ]; then
-    install -d "$prefix/bin"
-    exec install -m 755 bin/* "$prefix/bin/"
+if [ ! -x bin/oscraft-binutils ]; then
+    printf '%s\n' 'Run install.sh from the extracted Linux binary release archive.' >&2
+    exit 1
 fi
 
-# Run Cargo from the workspace so rustup selects the pinned toolchain.
-exec cargo install --locked --path crates/cli --root "$prefix"
+install -d "$prefix/bin"
+exec install -m 755 bin/* "$prefix/bin/"
