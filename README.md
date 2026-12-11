@@ -4,8 +4,8 @@ An original Rust reimplementation of GNU Binutils for oscraft. See the [roadmap]
 
 ## Workspace
 
-- `crates/object` provides the library boundary for shared binary-format readers and writers.
-- `crates/cli` provides the `oscraft-binutils` command-line entry point. The bootstrap CLI supports `--help` and `--version`.
+- `crates/object` provides the shared, checked ELF64 reader and its borrowed section, symbol, and relocation views.
+- `crates/cli` provides the inspection commands as standalone binaries and as `oscraft-binutils` subcommands.
 
 ## Compatibility baseline
 
@@ -32,15 +32,35 @@ cargo build --locked --workspace
 cargo test --locked --workspace
 ```
 
+## ELF inspection commands
+
+Use `cargo run --bin readelf -- -h fixtures/reference/start.o` or
+`cargo run -- readelf -h fixtures/reference/start.o`. After building, the
+standalone binaries are also available under `target/debug`.
+
+| Command | Options and output |
+| --- | --- |
+| `readelf` | `-h` file header, `-S` section headers, `-l` program headers, `-s` static and dynamic symbol tables, `-r` REL and RELA records, `-a` all of these views. Section and segment flags are hexadecimal bitmasks. |
+| `nm` | Static symbols in BSD-style address, type letter, and name columns. `-g` selects external symbols, `-u` selects undefined symbols, and `-n` sorts by value. The default sort is by name in byte order. |
+| `size` | Berkeley-style text, data, BSS, decimal total, and hexadecimal total columns. Read-only allocated data is included in text. |
+| `objdump` | `-f` file format, architecture, and entry address, `-h` section sizes, addresses, offsets, and alignments, `-s` hexadecimal section contents. |
+
+The commands accept multiple file operands and `--` as the option terminator.
+Use `--help` for each command's usage. The reader supports little-endian x86-64
+ELF64. GNU presentation details, archive inspection, and instruction disassembly
+remain outside this milestone's command subset.
+
 ## Reference fixtures
 
-The [assembly sources](fixtures/source) produce two relocatable objects, one with an external call relocation, an indexed archive, and a statically linked executable. The generator derives a truncated ELF header, an ELF file with an out-of-bounds section-table offset, and an archive with a partial member header. Rust tests use the checked-in bytes on both hosts. CI regenerates them on Ubuntu and compares them byte for byte.
+The [assembly sources](fixtures/source) produce two relocatable objects, one with an external call relocation, an indexed archive, and a statically linked executable. The generator derives a truncated ELF header, an ELF file with an out-of-bounds section-table offset, and an archive with a partial member header. Rust tests use the checked-in bytes on both hosts. CI regenerates them on Ubuntu, compares them byte for byte, and checks the inspection commands against GNU output.
 
 On x86-64 Ubuntu 24.04 with GNU Binutils 2.42 installed, run from the repository root:
 
 ```sh
 sh fixtures/generate.sh
 git diff --exit-code -- fixtures/reference
+cargo build --locked --workspace
+python3 fixtures/compare-gnu.py
 ```
 
 To run the same generator from another host with Docker:

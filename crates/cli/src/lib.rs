@@ -1,0 +1,151 @@
+#![forbid(unsafe_code)]
+
+mod inspect;
+
+use std::{
+    env,
+    ffi::OsString,
+    fs,
+    io::{self, Write},
+    path::Path,
+    process::ExitCode,
+};
+
+const ROOT_USAGE: &str = "Usage: oscraft-binutils <readelf|nm|size|objdump> [options] FILE...";
+
+pub fn run(tool: Option<&str>) -> ExitCode {
+    let mut args = env::args_os().skip(1).peekable();
+    let command = match tool.map(OsString::from).or_else(|| args.next()) {
+        None => return print(ROOT_USAGE),
+        Some(arg) if help(&arg) || arg == "-h" => return print(ROOT_USAGE),
+        Some(arg) if version(&arg) => {
+            return print(concat!("oscraft-binutils ", env!("CARGO_PKG_VERSION")));
+        }
+        Some(arg) => arg,
+    };
+    let Some((name, usage, flags)) = command.to_str().and_then(command_info) else {
+        eprintln!(
+            "oscraft-binutils: unknown command {}",
+            command.to_string_lossy()
+        );
+        return ExitCode::from(2);
+    };
+
+    if args.peek().is_some_and(help) {
+        return print(usage);
+    }
+    if args.peek().is_some_and(version) {
+        return print(&format!("{name} {}", env!("CARGO_PKG_VERSION")));
+    }
+
+    let mut options = Vec::new();
+    let mut files = Vec::new();
+    let mut end_of_options = false;
+    for arg in args {
+        if !end_of_options && arg == "--" {
+            end_of_options = true;
+        } else if !end_of_options && arg.as_encoded_bytes().starts_with(b"-") && arg != "-" {
+            let letters = match (name, arg.to_str()) {
+                ("readelf", Some("--file-header")) => "h",
+                ("readelf", Some("--section-headers" | "--sections")) => "S",
+                ("readelf", Some("--program-headers" | "--segments")) => "l",
+                ("readelf", Some("--symbols" | "--syms")) => "s",
+                ("readelf", Some("--relocs")) => "r",
+                ("readelf", Some("--all")) => "a",
+                ("nm", Some("--extern-only")) => "g",
+                ("nm", Some("--undefined-only")) => "u",
+                ("nm", Some("--numeric-sort")) => "n",
+                ("objdump", Some("--file-headers")) => "f",
+                ("objdump", Some("--section-headers" | "--headers")) => "h",
+                ("objdump", Some("--full-contents")) => "s",
+                (_, Some(short)) if !short.starts_with("--") => &short[1..],
+                _ => "",
+            };
+            if letters.is_empty() || !letters.chars().all(|flag| flags.contains(flag)) {
+                eprintln!("{name}: unsupported option {}", arg.to_string_lossy());
+                return ExitCode::from(2);
+            }
+            options.extend(letters.chars());
+        } else {
+            files.push(arg);
+        }
+    }
+
+    if files.is_empty() || (matches!(name, "readelf" | "objdump") && options.is_empty()) {
+        eprintln!("{usage}");
+        return ExitCode::from(2);
+    }
+
+    let mut output = io::stdout().lock();
+    let mut success = true;
+    if name == "size"
+        && writeln!(
+            output,
+            "   text\t   data\t    bss\t    dec\t    hex\tfilename"
+        )
+        .is_err()
+    {
+        return ExitCode::FAILURE;
+    }
+    let multiple = files.len() > 1;
+    for file in files {
+        let path = Path::new(&file);
+        let result = inspect_file(name, path, &options, multiple, &mut output);
+        if let Err(error) = result {
+            eprintln!("{name}: {}: {error}", path.display());
+            success = false;
+        }
+    }
+    if output.flush().is_err() {
+        success = false;
+    }
+    if success {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+fn inspect_file(
+    name: &str,
+    path: &Path,
+    options: &[char],
+    multiple: bool,
+    output: &mut impl Write,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let bytes = fs::read(path)?;
+    let elf = oscraft_object::elf::Elf::parse(&bytes)?;
+    match name {
+        "readelf" => inspect::readelf(&elf, path, options, multiple, output),
+        "nm" => inspect::nm(&elf, path, options, multiple, output),
+        "size" => inspect::size(&elf, path, output),
+        "objdump" => inspect::objdump(&elf, path, options, output),
+        _ => unreachable!(),
+    }
+}
+
+fn command_info(name: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    Some(match name {
+        "readelf" => ("readelf", "Usage: readelf [-hSlsra] FILE...", "hSlsra"),
+        "nm" => ("nm", "Usage: nm [-gun] FILE...", "gun"),
+        "size" => ("size", "Usage: size FILE...", ""),
+        "objdump" => ("objdump", "Usage: objdump [-fhs] FILE...", "fhs"),
+        _ => return None,
+    })
+}
+
+fn print(message: &str) -> ExitCode {
+    if writeln!(io::stdout().lock(), "{message}").is_ok() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+fn help(arg: &OsString) -> bool {
+    arg == "--help" || arg == "-H"
+}
+
+fn version(arg: &OsString) -> bool {
+    arg == "--version" || arg == "-V"
+}

@@ -34,3 +34,7 @@ jobs:
         run: |
           sh fixtures/generate.sh
           git diff --exit-code -- fixtures/reference
+      - name: Compare inspection output with GNU
+        run: |
+          cargo build --locked --workspace
+          python3 fixtures/compare-gnu.py

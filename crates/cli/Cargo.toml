@@ -1,5 +1,6 @@
 [package]
 name = "oscraft-binutils"
+default-run = "oscraft-binutils"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

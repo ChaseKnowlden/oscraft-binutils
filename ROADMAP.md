@@ -15,9 +15,9 @@ The first target is little-endian ELF64 on x86-64, matching the oscraft kernel. 
 
 ## 1. Read and inspect ELF objects
 
-- [ ] Build checked readers for ELF headers, section and program headers, string and symbol tables, and relocation records.
-- [ ] Implement core inspection commands: `readelf` for ELF structure, `nm` for symbols, `size` for section sizes, and `objdump` for file metadata and section contents. Add disassembly when shared instruction decoding is available.
-- [ ] Publish the supported options and output formats. Cover truncated files, invalid offsets, and unsupported ELF variants with diagnostic tests.
+- [x] Build checked readers for ELF headers, section and program headers, string and symbol tables, and relocation records.
+- [x] Implement core inspection commands: `readelf` for ELF structure, `nm` for symbols, `size` for section sizes, and `objdump` for file metadata and section contents. Disassembly is tracked in milestone 4.
+- [x] Publish the [supported options and output formats](README.md#elf-inspection-commands). Cover truncated files, invalid offsets, and unsupported ELF variants with diagnostic tests.
 
 **Exit criterion** — The tools inspect representative GNU-generated relocatable and executable files. Tests compare decoded records with GNU output and verify graceful handling of malformed files.
 
