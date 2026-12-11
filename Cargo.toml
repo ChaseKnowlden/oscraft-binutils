@@ -1,0 +1,11 @@
+[workspace]
+members = ["crates/cli", "crates/object"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+oscraft-object = { path = "crates/object" }

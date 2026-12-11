@@ -1,15 +1,15 @@
 # oscraft-binutils roadmap
 
-oscraft-binutils is the oscraft module for reimplementing GNU Binutils from scratch in Rust. The repository currently contains only a README. The first milestones establish a usable toolchain for oscraft, followed by broader GNU compatibility across tools, architectures, and object formats.
+oscraft-binutils is the oscraft module for reimplementing GNU Binutils from scratch in Rust. The first milestones establish a usable toolchain for oscraft, followed by broader GNU compatibility across tools, architectures, and object formats.
 
-The proposed starting point is little-endian ELF64 on x86-64. Confirm the first target and boot artifact format against oscraft before committing to target-specific implementation. The milestone order reflects dependencies. Each milestone has an exit criterion so progress can be verified against working artifacts.
+The first target is little-endian ELF64 on x86-64, matching the oscraft kernel. The x86-64 UEFI loader uses PE32+. The [compatibility baseline](README.md#compatibility-baseline) records the first hosts, assembler dialect, and reference tools. The milestone order reflects dependencies. Each milestone has an exit criterion so progress can be verified against working artifacts.
 
 ## 0. Establish the Rust workspace
 
-- [ ] Set up Cargo packages for shared binary-format code and command-line tools. Keep object-file parsing reusable by the assembler, linker, and inspection tools.
-- [ ] Document the first host and target combinations, assembler dialect, object format, and GNU Binutils reference version and configuration.
-- [ ] Define the implementation policy. Use public format and ABI specifications and observable GNU behavior as references, with original Rust implementations. Use GNU tools as development and test oracles.
-- [ ] Set up formatting, linting, tests, and CI. Add reproducible fixtures for small objects, executables, archives, and malformed inputs.
+- [x] Set up Cargo packages for shared binary-format code and command-line tools. Keep object-file parsing reusable by the assembler, linker, and inspection tools.
+- [x] Document the first host and target combinations, assembler dialect, object format, and GNU Binutils reference version and configuration.
+- [x] Define the implementation policy. Use public format and ABI specifications and observable GNU behavior as references, with original Rust implementations. Use GNU tools as development and test oracles.
+- [x] Set up formatting, linting, tests, and CI. Add reproducible fixtures for small objects, executables, archives, and malformed inputs.
 
 **Exit criterion** — A clean checkout builds and tests in CI, and contributors can reproduce the reference fixtures using the documented commands.
 
@@ -24,7 +24,7 @@ The proposed starting point is little-endian ELF64 on x86-64. Confirm the first 
 ## 2. Produce objects and archives
 
 - [ ] Add an ELF relocatable writer for sections, symbols, and relocations.
-- [ ] Implement the first `as` subset, including source locations, labels, expressions, section and alignment directives, and the instructions needed by oscraft startup code. For x86-64, start with GNU-style AT&T syntax and prioritize other dialects based on real inputs.
+- [ ] Implement the first `as` subset, including source locations, labels, expressions, section and alignment directives, and the instructions needed by oscraft startup code. For x86-64, start with GNU assembler Intel syntax and prioritize other dialects based on real inputs.
 - [ ] Implement `ar` and `ranlib` for ordinary archives, deterministic creation, and archive symbol indexes. Cover listing, extraction, and member updates.
 
 **Exit criterion** — GNU tools can inspect and consume objects and indexed archives produced by the Rust tools, and representative assembly fixtures match GNU instruction encodings and relocations.

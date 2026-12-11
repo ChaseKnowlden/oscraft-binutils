@@ -1,0 +1,4 @@
+*.a binary
+*.elf binary
+*.o binary
+static-executable binary

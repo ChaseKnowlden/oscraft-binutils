@@ -1,0 +1,5 @@
+[package]
+name = "oscraft-object"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
