@@ -22,19 +22,16 @@ jobs:
       - run: cargo build --locked --workspace
       - run: cargo test --locked --workspace
       - run: cargo test --locked --workspace --release
-      - name: Smoke-test the LFS installer
-        run: |
-          sudo install -d -o "$(id -u)" -g "$(id -g)" /mnt/lfs/tools
-          ./scripts/install.sh
-          for tool in /mnt/lfs/tools/bin/*; do "$tool" --version; done
-          /mnt/lfs/tools/bin/readelf -h fixtures/reference/static-executable
       - name: Build and install the binary archive
         run: |
           cargo build --locked --workspace --release --target "$RELEASE_TARGET"
           package=$(python3 scripts/package.py --target "$RELEASE_TARGET" --bin-dir "target/$RELEASE_TARGET/release")
           tar -xzf "$package" -C "$RUNNER_TEMP"
-          bin="$RUNNER_TEMP/$(basename "$package" .tar.gz)/bin"
-          for tool in "$bin"/*; do "$tool" --version; done
+          sudo install -d -o "$(id -u)" -g "$(id -g)" /mnt/lfs/tools
+          release="$RUNNER_TEMP/$(basename "$package" .tar.gz)"
+          "$release/install.sh"
+          bin=/mnt/lfs/tools/bin
+          for tool in "$release/bin"/*; do "$bin/$(basename "$tool")" --version; done
           "$bin/readelf" -h fixtures/reference/static-executable
           echo "RELEASE_BIN=$bin" >> "$GITHUB_ENV"
       - name: Measure installed release binaries

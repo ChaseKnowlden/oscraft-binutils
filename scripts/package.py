@@ -39,6 +39,7 @@ def main():
     destination = args.output / f"{prefix}.tar.gz"
     # Read and validate the build before creating the archive.
     inputs = [(f"bin/{name}", (args.bin_dir / name).read_bytes(), 0o755) for name in binaries]
+    inputs.append(("install.sh", (ROOT / "install.sh").read_bytes(), 0o755))
     inputs += [(name, (ROOT / name).read_bytes(), 0o644) for name in ("README.md", "CHANGELOG.md")]
     with destination.open("wb") as file, gzip.GzipFile(filename="", fileobj=file, mode="wb", mtime=0) as compressed:
         with tarfile.open(fileobj=compressed, mode="w|", format=tarfile.USTAR_FORMAT) as archive:
