@@ -27,7 +27,7 @@ def add(archive, filename, data, mode):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--target", required=True, choices=["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"])
+    parser.add_argument("--target", required=True, choices=["x86_64-unknown-linux-gnu"])
     parser.add_argument("--bin-dir", required=True, type=Path)
     parser.add_argument("--output", type=Path, default=ROOT / "dist")
     args = parser.parse_args()

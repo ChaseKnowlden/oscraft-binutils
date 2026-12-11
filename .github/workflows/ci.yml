@@ -7,17 +7,10 @@ permissions:
 
 jobs:
   rust:
-    name: Rust checks and release package (${{ matrix.target }})
-    strategy:
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
-          - os: macos-15
-            target: aarch64-apple-darwin
-    runs-on: ${{ matrix.os }}
+    name: Rust checks and Linux release package
+    runs-on: ubuntu-24.04
     env:
-      RELEASE_TARGET: ${{ matrix.target }}
+      RELEASE_TARGET: x86_64-unknown-linux-gnu
     steps:
       - uses: actions/checkout@v5
         with:
@@ -29,6 +22,12 @@ jobs:
       - run: cargo build --locked --workspace
       - run: cargo test --locked --workspace
       - run: cargo test --locked --workspace --release
+      - name: Smoke-test the LFS installer
+        run: |
+          sudo install -d -o "$(id -u)" -g "$(id -g)" /mnt/lfs/tools
+          ./scripts/install.sh
+          for tool in /mnt/lfs/tools/bin/*; do "$tool" --version; done
+          /mnt/lfs/tools/bin/readelf -h fixtures/reference/static-executable
       - name: Build and install the binary archive
         run: |
           cargo build --locked --workspace --release --target "$RELEASE_TARGET"
@@ -42,12 +41,12 @@ jobs:
         run: python3 scripts/bench.py --bin-dir "$RELEASE_BIN" > "$RUNNER_TEMP/benchmark.json"
       - uses: actions/upload-artifact@v7
         with:
-          name: benchmark-${{ matrix.target }}
+          name: benchmark-${{ env.RELEASE_TARGET }}
           path: ${{ runner.temp }}/benchmark.json
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
-          name: package-${{ matrix.target }}
+          name: package-${{ env.RELEASE_TARGET }}
           path: dist/*.tar.gz
           if-no-files-found: error
 
@@ -144,9 +143,7 @@ jobs:
         run: |
           python3 scripts/release-notes.py "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
           version=${GITHUB_REF_NAME#v}
-          for target in x86_64-unknown-linux-gnu aarch64-apple-darwin; do
-            test -f "dist/oscraft-binutils-$version-$target.tar.gz"
-          done
+          test -f "dist/oscraft-binutils-$version-x86_64-unknown-linux-gnu.tar.gz"
           git archive --format=tar.gz --prefix="oscraft-binutils-$version/" \
             -o "dist/oscraft-binutils-$version-source.tar.gz" "$GITHUB_SHA"
           (cd dist && sha256sum *.tar.gz > SHA256SUMS)

@@ -11,7 +11,7 @@ An original Rust reimplementation of GNU Binutils for oscraft. See the [roadmap]
 
 | Area | Initial baseline |
 | --- | --- |
-| Rust build and test hosts | x86-64 Linux (`x86_64-unknown-linux-gnu`) and Apple Silicon macOS (`aarch64-apple-darwin`) |
+| Rust build and test host | x86-64 Linux (`x86_64-unknown-linux-gnu`) |
 | Binary target | oscraft on x86-64, little-endian ELF64, System V AMD64 ABI |
 | Assembler dialect | GNU assembler Intel syntax with `.intel_syntax noprefix` |
 | Firmware boundary | The oscraft UEFI loader is PE32+. The first ELF tools target the kernel and ELF userspace artifacts. |
@@ -23,36 +23,32 @@ References include the [ELF gABI](https://gabi.xinuos.com/), the [x86-64 psABI](
 
 ## Installation
 
-Release archives contain `oscraft-binutils` and the standalone tools under
-`bin/`. Choose the archive for the **host running the tools**. Both archives
-produce and inspect the same little-endian x86-64 ELF64 target files.
+### Install into the LFS tools directory
 
-| Archive suffix | Verified host |
-| --- | --- |
-| `x86_64-unknown-linux-gnu.tar.gz` | Ubuntu 24.04 on x86-64 |
-| `aarch64-apple-darwin.tar.gz` | macOS 15 on Apple Silicon |
+On Linux, install Rust with Rustup and run the installer from a source archive
+or checkout. Run it as a user with write access to `/mnt/lfs/tools` or
+permission to create that directory.
 
-Download the host archive and `SHA256SUMS` from
+~~~sh
+./scripts/install.sh
+/mnt/lfs/tools/bin/oscraft-binutils --version
+~~~
+
+The installer builds and installs `oscraft-binutils` and all standalone tools
+under `/mnt/lfs/tools/bin`.
+
+### Use a prebuilt Linux archive
+
+Download the x86-64 Linux archive and `SHA256SUMS` from
 [GitHub Releases](https://github.com/ChaseKnowlden/oscraft-binutils/releases).
-Verify the archive before extracting it. This example uses the Apple Silicon
-filename. Substitute the version and host suffix for your download.
+Verify the archive before extracting it, substituting the version you downloaded.
 
 ```sh
-archive=oscraft-binutils-0.1.0-aarch64-apple-darwin.tar.gz
-awk -v name="$archive" '$2 == name { print }' SHA256SUMS | shasum -a 256 -c -
+archive=oscraft-binutils-0.1.0-x86_64-unknown-linux-gnu.tar.gz
+awk -v name="$archive" '$2 == name { print }' SHA256SUMS | sha256sum -c -
 mkdir -p "$HOME/.local/opt"
 tar -xzf "$archive" -C "$HOME/.local/opt"
 "$HOME/.local/opt/${archive%.tar.gz}/bin/oscraft-binutils" --version
-```
-
-On Linux, `sha256sum -c -` also accepts the checksum line. Invoke standalone
-tools by their installed paths to keep the system toolchain available.
-
-To install from a source archive or checkout, run from its root with Rustup.
-
-```sh
-cargo install --locked --path crates/cli --root "$HOME/.local/oscraft-binutils"
-"$HOME/.local/oscraft-binutils/bin/oscraft-binutils" --version
 ```
 
 ## Build and test
@@ -68,7 +64,7 @@ cargo test --locked --workspace
 
 ## Releases and benchmarks
 
-CI builds and smoke-tests native packages on each supported host. GNU
+CI builds and smoke-tests the native package on x86-64 Linux. GNU
 differential checks and mixed-toolchain tests use optimized binaries, and the
 QEMU/OVMF job boots the [fixture](#emulator-checkpoint) with tools extracted
 from a Linux release archive. The release job also requires Rust unit tests
@@ -76,9 +72,9 @@ and the [parser fuzz smoke tests](fuzz/README.md).
 
 A pushed `v<version>` tag triggers publication after all gates pass. The
 tag must match the workspace version in `Cargo.toml`, with a corresponding
-entry in [CHANGELOG.md](CHANGELOG.md). The workflow publishes both host
-archives, a versioned source archive, release notes, and `SHA256SUMS`.
-Branch and pull-request builds make the tested packages available as CI artifacts.
+entry in [CHANGELOG.md](CHANGELOG.md). The workflow publishes a Linux binary
+archive, a versioned source archive, release notes, and `SHA256SUMS`.
+Branch and pull-request builds make the tested package available as a CI artifact.
 
 Run the benchmark suite on an installed package or a local release build.
 
@@ -228,8 +224,8 @@ roadmap items, so the full operating-system boot remains open.
 ## Compatibility matrix
 
 The supported binary target is **little-endian x86-64 ELF64** using the
-System V AMD64 ABI. Ubuntu x86-64 and Apple Silicon macOS are CI build
-hosts. The QEMU/OVMF fixture uses a stage-zero tool to generate its PE32+
+System V AMD64 ABI. CI runs on x86-64 Ubuntu.
+The QEMU/OVMF fixture uses a stage-zero tool to generate its PE32+
 wrapper. PE/COFF, Mach-O, ELF32, big-endian ELF, and additional target
 architectures are pending.
 
