@@ -77,7 +77,9 @@ Diagnostics identify the file, line, and statement column.
   `mov`, `xor`, `and`, `or`, `add`, `sub`, `cmp`, and `test`
   with register or supported immediate operands, plus `movabs`.
   `mov` and `lea` support a 64-bit base with a constant displacement or
-  RIP-relative addressing. Also supported are register `push` and `pop`,
+  RIP-relative addressing. For `mov`, a bare symbol source loads memory;
+  `OFFSET FLAT:symbol` requests the address as an immediate.
+  Also supported are register `push` and `pop`,
   direct `call` and `jmp`, register-indirect `call` and `jmp`, `je`/
   `jz`, `jne`/`jnz`, `nop`, `ret`, `syscall`, `sysretq`,
   `iretq`, `ud2`, `hlt`, `cli`, `sti`, `cld`, `leave`, and `swapgs`.

@@ -393,18 +393,26 @@ fn layout(link: &Link<'_>, script: &Script, base: u64) -> Result<Output> {
         {
             location = commands.next().unwrap().1.resolve(location)?;
         }
-        let address = group.address;
+        let address = group
+            .address
+            .map(|address| address.resolve(location))
+            .transpose()?;
         let id = output.object.sections.len();
-        let Some(section) = merge_group(link, &mut output, group)? else {
+        let Some(mut section) = merge_group(link, &mut output, group, address.unwrap_or(0))? else {
             continue;
         };
         if section.flags & 2 != 0 {
             if let Some(address) = address {
-                location = address.resolve(location)?;
-            } else if index >= explicit_count && !section.contents.is_empty() {
-                location = align(location, 4096)?;
+                location = address;
+                if address != 0 {
+                    section.alignment = section.alignment.min(1u64 << address.trailing_zeros());
+                }
+            } else {
+                if index >= explicit_count && !section.contents.is_empty() {
+                    location = align(location, 4096)?;
+                }
+                location = align(location, section.alignment)?;
             }
-            location = align(location, section.alignment)?;
             output.addresses.push(location);
             location = location
                 .checked_add(section.contents.len())
@@ -428,6 +436,7 @@ fn merge_group(
     link: &Link<'_>,
     output: &mut Output,
     group: Group<'_, '_>,
+    base: u64,
 ) -> Result<Option<Section>> {
     let id = output.object.sections.len();
     let mut section = Section {
@@ -463,7 +472,7 @@ fn merge_group(
         section.alignment = section.alignment.max(alignment);
         // Merge/string/link-order flags describe input records, not merged output.
         section.flags |= piece.section.flags & 7;
-        let offset = align(section.contents.len(), alignment)?;
+        let offset = align_offset(base, section.contents.len(), alignment)?;
         let end = offset
             .checked_add(piece.section.size)
             .ok_or("output section size overflow")?;
@@ -490,7 +499,7 @@ fn merge_group(
                 };
                 section.flags |= 3;
                 section.alignment = section.alignment.max(*alignment);
-                let offset = align(*length, *alignment)?;
+                let offset = align_offset(base, *length, *alignment)?;
                 *length = offset
                     .checked_add(*size)
                     .ok_or("COMMON symbol size overflow")?;
@@ -516,6 +525,11 @@ fn merge_group(
         return Ok(None);
     }
     Ok(Some(section))
+}
+
+fn align_offset(base: u64, offset: u64, alignment: u64) -> Result<u64> {
+    let address = base.checked_add(offset).ok_or("output address overflow")?;
+    Ok(align(address, alignment)? - base)
 }
 
 fn definition_value(

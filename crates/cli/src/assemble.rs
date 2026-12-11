@@ -43,6 +43,7 @@ struct Fixup {
 
 enum FixupKind {
     Absolute(u8),
+    Signed32,
     Relative(u32),
     Size(usize),
 }
@@ -412,12 +413,33 @@ impl Assembler {
 
     fn immediate(&mut self, word: &str, reg: Register, operand: &str) -> Result {
         let here = self.position();
-        let operand = operand
-            .strip_prefix("OFFSET FLAT:")
-            .unwrap_or(operand)
-            .trim();
-        let expression = self.expression(operand)?;
+        const OFFSET: &str = "OFFSET FLAT:";
+        let explicit_offset = operand
+            .get(..OFFSET.len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(OFFSET));
+        let expression = self.expression(if explicit_offset {
+            operand[OFFSET.len()..].trim()
+        } else {
+            operand
+        })?;
         let constant = constant(&expression)?;
+        if word == "mov" && constant.is_none() && (!explicit_offset || reg.wide) {
+            if explicit_offset {
+                self.rex(true, 0, reg.id)?;
+                self.emit(&[0xc7, 0xc0 | (reg.id & 7)])?;
+            } else {
+                // A bare Intel symbol denotes a memory operand with an absolute disp32.
+                self.rex(reg.wide, reg.id, 0)?;
+                self.emit(&[0x8b, ((reg.id & 7) << 3) | 4, 0x25])?;
+            }
+            let offset = self.position();
+            self.fill(4, 0)?;
+            self.add_fixup(expression, FixupKind::Signed32, offset, here);
+            return Ok(());
+        }
+        if word == "movabs" && !explicit_offset && constant.is_none() {
+            return Err("use OFFSET FLAT: for a symbolic movabs immediate".into());
+        }
         let width = match word {
             "mov" | "movabs" => {
                 if word == "movabs" && !reg.wide {
@@ -693,6 +715,7 @@ impl Assembler {
                     FixupKind::Relative(kind) => (kind, -4),
                     FixupKind::Absolute(8) => (1, 0),
                     FixupKind::Absolute(4) => (10, 0),
+                    FixupKind::Signed32 => (11, 0),
                     _ => return Err("relocations require a 32- or 64-bit field".into()),
                 };
                 let addend = value
@@ -720,7 +743,7 @@ impl Assembler {
 
         let bits = u32::from(width) * 8;
         let min = -(1i128 << (bits - 1));
-        let max = if matches!(fixup.kind, FixupKind::Relative(_)) {
+        let max = if matches!(fixup.kind, FixupKind::Relative(_) | FixupKind::Signed32) {
             (1i128 << (bits - 1)) - 1
         } else {
             (1i128 << bits) - 1

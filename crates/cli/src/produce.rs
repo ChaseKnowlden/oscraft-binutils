@@ -105,7 +105,7 @@ fn ar(mut args: impl Iterator<Item = OsString>) -> Result {
         archive::read(&bytes).map_err(|error| format!("{}: {error}", path.display()))?;
 
     if matches!(op, 't' | 'x' | 'p' | 'd') {
-        let names = files
+        let mut names = files
             .iter()
             .map(|path| basename(path))
             .collect::<Result<Vec<_>>>()?;
@@ -131,9 +131,17 @@ fn ar(mut args: impl Iterator<Item = OsString>) -> Result {
             }
         } else {
             let mut stdout = io::stdout().lock();
-            let selected = members
-                .iter()
-                .filter(|member| names.is_empty() || names.contains(&member.name));
+            let all = names.is_empty();
+            let selected = members.iter().filter(|member| {
+                if all {
+                    return true;
+                }
+                if let Some(index) = names.iter().position(|name| *name == member.name) {
+                    names.remove(index);
+                    return true;
+                }
+                false
+            });
             for member in selected {
                 match op {
                     't' => {

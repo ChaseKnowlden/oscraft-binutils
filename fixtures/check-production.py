@@ -53,6 +53,53 @@ with tempfile.TemporaryDirectory() as directory:
                 run("objcopy", "-O", "binary", "-j", section, path, path.with_suffix(".bin"), cwd=work)
             assert rust_object.with_suffix(".bin").read_bytes() == gnu_object.with_suffix(".bin").read_bytes(), (stem, section)
 
+    # A bare symbol is a memory operand; OFFSET explicitly requests an immediate.
+    symbolic = work / "symbolic.s"
+    symbolic.write_text(""".intel_syntax noprefix
+.text
+.p2align 4
+.globl _start
+_start:
+    mov eax, value
+    mov r9, value + 4
+    mov rax, OFFSET FLAT:value
+    mov eax, OFFSET FLAT:value
+    ret
+.data
+.globl value
+value: .long 42, 43
+.section .note.GNU-stack,"",@progbits
+""")
+    layout = work / "unaligned.ld"
+    layout.write_text("ENTRY(_start) SECTIONS { .text 0x401003 : { *(.text) } }")
+    for folder, rust in ((rust_dir, True), (gnu_dir, False)):
+        obj = folder / "symbolic.o"
+        image = folder / "unaligned"
+        run("as", "-o", obj, symbolic, cwd=work, rust=rust)
+        run("objcopy", "-O", "binary", "-j", ".text", obj, folder / "symbolic.bin", cwd=work)
+        run("ld", "-T", layout, "-o", image, obj, cwd=work, rust=rust)
+        header = run("readelf", "-Wh", image, cwd=work)
+        sections = run("readelf", "-WS", image, cwd=work)
+        assert b"0x401010" in header, header
+        text = next(line.split() for line in sections.splitlines() if b" .text " in line)
+        assert text[4] == b"0000000000401003" and text[-1] == b"1", text
+    assert (rust_dir / "symbolic.bin").read_bytes() == (gnu_dir / "symbolic.bin").read_bytes()
+    assert relocations(rust_dir / "symbolic.o", work) == relocations(gnu_dir / "symbolic.o", work)
+
+    # Named archive operations consume one occurrence, including extraction.
+    duplicate_archive = work / "duplicates.a"
+    for folder, data in ((rust_dir, b"first"), (gnu_dir, b"second")):
+        (folder / "duplicate").write_bytes(data)
+    run("ar", "qc", duplicate_archive, rust_dir / "duplicate", gnu_dir / "duplicate", cwd=work)
+    for rust in (True, False):
+        assert run("ar", "t", duplicate_archive, cwd=work, rust=rust) == b"duplicate\nduplicate\n"
+        assert run("ar", "t", duplicate_archive, "duplicate", cwd=work, rust=rust) == b"duplicate\n"
+        assert run("ar", "p", duplicate_archive, "duplicate", cwd=work, rust=rust) == b"first"
+        extracted = work / str(rust)
+        extracted.mkdir()
+        run("ar", "x", duplicate_archive, "duplicate", cwd=extracted, rust=rust)
+        assert (extracted / "duplicate").read_bytes() == b"first"
+
     # GNU consumes Rust ELF objects and GNU-format archive symbol indexes.
     member = rust_dir / "long member name for archive.o"
     member.write_bytes((rust_dir / "status.o").read_bytes())
