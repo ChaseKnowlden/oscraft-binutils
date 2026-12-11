@@ -1,0 +1,55 @@
+# oscraft-binutils roadmap
+
+oscraft-binutils is the oscraft module for reimplementing GNU Binutils from scratch in Rust. The repository currently contains only a README. The first milestones establish a usable toolchain for oscraft, followed by broader GNU compatibility across tools, architectures, and object formats.
+
+The proposed starting point is little-endian ELF64 on x86-64. Confirm the first target and boot artifact format against oscraft before committing to target-specific implementation. The milestone order reflects dependencies. Each milestone has an exit criterion so progress can be verified against working artifacts.
+
+## 0. Establish the Rust workspace
+
+- [ ] Set up Cargo packages for shared binary-format code and command-line tools. Keep object-file parsing reusable by the assembler, linker, and inspection tools.
+- [ ] Document the first host and target combinations, assembler dialect, object format, and GNU Binutils reference version and configuration.
+- [ ] Define the implementation policy. Use public format and ABI specifications and observable GNU behavior as references, with original Rust implementations. Use GNU tools as development and test oracles.
+- [ ] Set up formatting, linting, tests, and CI. Add reproducible fixtures for small objects, executables, archives, and malformed inputs.
+
+**Exit criterion** — A clean checkout builds and tests in CI, and contributors can reproduce the reference fixtures using the documented commands.
+
+## 1. Read and inspect ELF objects
+
+- [ ] Build checked readers for ELF headers, section and program headers, string and symbol tables, and relocation records.
+- [ ] Implement core inspection commands: `readelf` for ELF structure, `nm` for symbols, `size` for section sizes, and `objdump` for file metadata and section contents. Add disassembly when shared instruction decoding is available.
+- [ ] Publish the supported options and output formats. Cover truncated files, invalid offsets, and unsupported ELF variants with diagnostic tests.
+
+**Exit criterion** — The tools inspect representative GNU-generated relocatable and executable files. Tests compare decoded records with GNU output and verify graceful handling of malformed files.
+
+## 2. Produce objects and archives
+
+- [ ] Add an ELF relocatable writer for sections, symbols, and relocations.
+- [ ] Implement the first `as` subset, including source locations, labels, expressions, section and alignment directives, and the instructions needed by oscraft startup code. For x86-64, start with GNU-style AT&T syntax and prioritize other dialects based on real inputs.
+- [ ] Implement `ar` and `ranlib` for ordinary archives, deterministic creation, and archive symbol indexes. Cover listing, extraction, and member updates.
+
+**Exit criterion** — GNU tools can inspect and consume objects and indexed archives produced by the Rust tools, and representative assembly fixtures match GNU instruction encodings and relocations.
+
+## 3. Link and boot oscraft
+
+- [ ] Implement static `ld` support for relocatable ELF objects and archives, including symbol resolution, archive member selection, section placement, alignment, entry points, and the first target's required relocations.
+- [ ] Implement the linker-script directives used by oscraft and test section addresses, load segments, and image layout. Add `objcopy` for section selection and raw binary export, plus `strip` for the symbol and debug-section removal modes needed by the build.
+- [ ] Build oscraft with the Rust tools and boot the resulting image in the project's supported emulator. Keep mixed GNU and Rust pipelines in CI to test interoperability in both directions.
+
+**Exit criterion** — A reproducible oscraft build produces a bootable image using the Rust assembler, archiver, linker, and any required image conversion. The emulator reaches a documented boot checkpoint.
+
+## 4. Expand GNU compatibility
+
+- [ ] Finish the first architecture's instruction encoding and decoding as needed for `as` and `objdump`. Add DWARF reading and `addr2line`, along with demangling and fuller symbol inspection.
+- [ ] Expand linker scripts and linking modes from real workloads, covering relocatable links, section garbage collection, symbol versioning, shared objects, and dynamic linking as demand warrants.
+- [ ] Add architectures, endianness variants, and object formats incrementally. For each addition, specify the ABI and test assembly, disassembly, relocation, linking, and interoperability where supported.
+- [ ] Track the rest of the GNU Binutils command inventory in the compatibility matrix. Prioritize additions by oscraft and downstream needs.
+
+**Exit criterion** — Every supported tool, option, format, and target is recorded in the compatibility matrix with test coverage. Newly supported targets have an end-to-end fixture.
+
+## 5. Release and maintain
+
+- [ ] Before the first public release, document installation, supported host and target combinations, and compatibility gaps. Publish versioned source and binaries with release notes.
+- [ ] Gate releases on unit tests, GNU differential tests, mixed-toolchain interoperability, and the oscraft boot smoke test. Fuzz binary parsers and retain regression inputs for failures.
+- [ ] Track startup time, throughput, memory use, and output size on representative workloads. Use measurements to guide optimization.
+
+**Exit criterion** — A tagged release can be installed from its published artifacts and used to reproduce the documented oscraft build and boot checkpoint.
