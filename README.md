@@ -40,15 +40,16 @@ standalone binaries are also available under `target/debug`.
 
 | Command | Options and output |
 | --- | --- |
-| `readelf` | `-h` file header, `-S` section headers, `-l` program headers, `-s` static and dynamic symbol tables, `-r` REL and RELA records, `-a` all of these views. Section and segment flags are hexadecimal bitmasks. |
-| `nm` | Static symbols in BSD-style address, type letter, and name columns. `-g` selects external symbols, `-u` selects undefined symbols, and `-n` sorts by value. The default sort is by name in byte order. |
+| `readelf` | `-h` file header, `-S` section headers, `-l` program headers, `-s` static and dynamic symbol tables, `-r` REL and RELA records, `-a` all of these views, `-wL` / `--debug-dump=decodedline` for line tables. Section and segment flags are hexadecimal bitmasks. |
+| `nm` | Static symbols in BSD-style address, type letter, and name columns. `-g` selects external symbols, `-u` selects undefined symbols, `-n` sorts by value, `-D` selects dynamic symbols, `-S` displays available symbol sizes, and `-C` demangles supported names. The default sort is by name in byte order. |
 | `size` | Berkeley-style text, data, BSS, decimal total, and hexadecimal total columns. Read-only allocated data is included in text. |
 | `objdump` | `-f` file format, architecture, and entry address, `-h` section sizes, addresses, offsets, and alignments, `-s` hexadecimal section contents. |
 
 The commands accept multiple file operands and `--` as the option terminator.
 Use `--help` for each command's usage. The reader supports little-endian x86-64
-ELF64. GNU presentation details, archive inspection, and instruction disassembly
-remain outside the ELF inspection subset.
+ELF64. Archive members can be extracted with `ar` for ELF inspection. Disassembly
+covers the assembler's integer and control-flow subset, including REX and
+ModRM/SIB addressing. Unsupported bytes are displayed as `.byte` directives.
 
 ## Assembling and archiving
 
@@ -80,9 +81,10 @@ Diagnostics identify the file, line, and statement column.
   RIP-relative addressing. For `mov`, a bare symbol source loads memory;
   `OFFSET FLAT:symbol` requests the address as an immediate.
   Also supported are register `push` and `pop`,
-  direct `call` and `jmp`, register-indirect `call` and `jmp`, `je`/
-  `jz`, `jne`/`jnz`, `nop`, `ret`, `syscall`, `sysretq`,
-  `iretq`, `ud2`, `hlt`, `cli`, `sti`, `cld`, `leave`, and `swapgs`.
+  direct and register-indirect `call` and `jmp`, all 16 conditional
+  branches, `nop`, `ret`, `syscall`, `sysretq`, `iretq`, `ud2`, `hlt`,
+  `cli`, `sti`, `cld`, `leave`, `swapgs`, `endbr64`, `int3`, `lodsb`,
+  and `out dx, al/eax`.
 - **Relocations** use ELF RELA records. Near branches use 32-bit
   displacements. Same-section local branches are resolved during assembly.
   External branches, RIP-relative references, and absolute 32-bit and
@@ -117,7 +119,15 @@ target/debug/objcopy -O binary -j .text program text.bin
   supports local, strong, weak, absolute, and COMMON symbols. It diagnoses
   duplicate strong definitions, unresolved references, and relocation
   field overflows. It applies `R_X86_64_{64,PC32,PLT32,32,32S,16,PC16,8,PC8,PC64}`
-  and accepts both REL and RELA records.
+  and accepts both REL and RELA records for executable links.
+  `-r` combines objects and selected archive members into ELF64 relocatable
+  output, preserving RELA records, definitions, COMMON symbols, and unresolved
+  references needed by relocations. `-L DIR` and `-l NAME` search explicit
+  directories for static archives in input order. `-l :FILE` searches for an
+  exact filename. `-u SYMBOL` seeds archive selection.
+  `--gc-sections` walks relocations from the symbolic entry, `-u` symbols,
+  linker-script `KEEP` patterns, and `SHF_GNU_RETAIN` input sections.
+  `--no-gc-sections` restores the default.
 - **`ld -T SCRIPT`** supports `ENTRY(symbol)`, `SECTIONS`, location
   assignments such as `. = 0x401000;`, output sections with an absolute
   address or `ALIGN(n)`, `*(section-patterns)`, `KEEP`, and
@@ -154,6 +164,32 @@ kernel fixture, and verifies the `OSCRAFT_BINUTILS_BOOT` checkpoint and
 debug exit status. The parent oscraft kernel and UEFI loader are still
 roadmap items, so the full operating-system boot remains open.
 
+## Compatibility matrix
+
+The supported binary target is **little-endian x86-64 ELF64** using the
+System V AMD64 ABI. Ubuntu x86-64 and Apple Silicon macOS are CI build
+hosts. The QEMU/OVMF fixture uses a stage-zero tool to generate its PE32+
+wrapper. PE/COFF, Mach-O, ELF32, big-endian ELF, and additional target
+architectures are pending.
+
+| Tool | Supported inputs and outputs | Test coverage |
+| --- | --- | --- |
+| `as` | GNU Intel-syntax subset to ELF64 RELA objects | GNU section bytes and relocations, QEMU boot |
+| `ld` | ELF64 objects and ordinary archives to static executables or relocatable objects. Script subset, archive lookup, and section GC | Mixed GNU links, ELF layout, GC roots, QEMU boot |
+| `ar`, `ranlib` | Ordinary archives, deterministic updates, GNU symbol index | Mixed GNU archive operations, duplicate names, QEMU boot |
+| `objcopy`, `strip` | ELF section selection, raw load images, static symbol and debug stripping | GNU binary export and executable smoke tests |
+| `readelf`, `size` | ELF headers, segments, sections, symbols, relocations, line tables, and Berkeley size totals | GNU inspection and DWARF fixtures |
+| `nm` | Static and dynamic ELF symbols with filtering, sorting, sizes, and basic demangling | GNU symbol fixtures and demangled names |
+| `objdump` | ELF file and section views, section bytes, and Intel-syntax x86-64 disassembly | GNU instruction boundaries and mnemonics |
+| `addr2line` | Hexadecimal addresses in linked ELF, via arguments or stdin. `-e` selects the file, `-f` adds function symbols, `-s` displays basenames, and `-C` demangles names | GCC DWARF 2–5 output linked with GNU and Rust |
+| Pending GNU tools | `c++filt`, `dlltool`, `elfedit`, `gprof`, `gprofng`, `nlmconv`, `strings`, `windmc`, and `windres` | Pending |
+
+DWARF support covers uncompressed version 2–5 line tables with UTF-8 paths.
+Function names come from ELF symbols. Inline call stacks, supplementary
+debug files, and relocatable DWARF lookup are pending. Demangling covers
+simple, non-template Itanium names with basic argument types and plain
+legacy Rust paths.
+
 ## Reference fixtures
 
 The [assembly sources](fixtures/source) produce two relocatable objects, one with an external call relocation, an indexed archive, and a statically linked executable. The generator derives a truncated ELF header, an ELF file with an out-of-bounds section-table offset, and an archive with a partial member header. Rust tests use the checked-in bytes on both hosts. CI regenerates them on Ubuntu, compares them byte for byte, and checks the inspection commands against GNU output.
@@ -167,6 +203,7 @@ cargo build --locked --workspace
 python3 fixtures/compare-gnu.py
 python3 fixtures/check-production.py
 python3 fixtures/check-static.py
+python3 fixtures/check-compat.py
 ```
 
 To run the same generator from another host with Docker:

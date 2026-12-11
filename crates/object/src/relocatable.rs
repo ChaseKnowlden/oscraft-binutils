@@ -38,6 +38,7 @@ pub struct Symbol {
     pub global: bool,
     pub weak: bool,
     pub absolute: bool,
+    pub common: bool,
     pub kind: u8,
     pub value: u64,
     pub size: u64,
@@ -220,6 +221,7 @@ impl Object {
                         .get(section)
                         .ok_or("invalid symbol section")?,
                     None if symbol.absolute => 0xfff1,
+                    None if symbol.common => 0xfff2,
                     None if global => 0,
                     None => return Err("undefined local symbol"),
                 };
@@ -272,8 +274,10 @@ impl Object {
             let mut records = Vec::new();
             for relocation in &section.relocations {
                 let width = match relocation.kind {
-                    1 => 8,
+                    1 | 24 => 8,
                     2 | 4 | 10 | 11 => 4,
+                    12 | 13 => 2,
+                    14 | 15 => 1,
                     _ => return Err("unsupported relocation type"),
                 };
                 if relocation
@@ -324,6 +328,13 @@ impl Object {
         let count = index(headers.len())?;
         file.resize(section_offset, 0);
         file[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+        if self
+            .sections
+            .iter()
+            .any(|section| section.flags & 0x20_0000 != 0)
+        {
+            file[7] = 3; // ELFOSABI_GNU makes SHF_GNU_RETAIN visible to GNU ld.
+        }
         if let Some((_, entry)) = executable {
             file[16..18].copy_from_slice(&2u16.to_le_bytes());
             file[24..32].copy_from_slice(&entry.to_le_bytes());

@@ -1,6 +1,10 @@
 #![forbid(unsafe_code)]
 
+mod address;
 mod assemble;
+mod demangle;
+mod disasm;
+mod dwarf;
 mod inspect;
 mod link;
 mod link_script;
@@ -17,7 +21,7 @@ use std::{
     process::ExitCode,
 };
 
-const ROOT_USAGE: &str = "Usage: oscraft-binutils <readelf|nm|size|objdump|as|ar|ranlib|ld|objcopy|strip> [options] FILE...";
+const ROOT_USAGE: &str = "Usage: oscraft-binutils <readelf|nm|size|objdump|as|ar|ranlib|ld|objcopy|strip|addr2line> [options] FILE...";
 
 pub fn run(tool: Option<&str>) -> ExitCode {
     let mut args = env::args_os().skip(1).peekable();
@@ -29,6 +33,21 @@ pub fn run(tool: Option<&str>) -> ExitCode {
         }
         Some(arg) => arg,
     };
+    if command == "addr2line" {
+        if args.peek().is_some_and(help) {
+            return print(address::USAGE);
+        }
+        if args.peek().is_some_and(version) {
+            return print(concat!("addr2line ", env!("CARGO_PKG_VERSION")));
+        }
+        return match address::run(args) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("addr2line: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if let Some(tool @ ("as" | "ar" | "ranlib" | "ld" | "objcopy" | "strip")) = command.to_str() {
         let static_tool = matches!(tool, "ld" | "objcopy" | "strip");
         if args.peek().is_some_and(help) {
@@ -72,8 +91,13 @@ pub fn run(tool: Option<&str>) -> ExitCode {
     let mut options = Vec::new();
     let mut files = Vec::new();
     let mut end_of_options = false;
-    for arg in args {
-        if !end_of_options && arg == "--" {
+    while let Some(arg) = args.next() {
+        if !end_of_options && name == "objdump" && arg == "-M" {
+            if args.next().as_deref() != Some(std::ffi::OsStr::new("intel")) {
+                eprintln!("objdump: expected -M intel");
+                return ExitCode::from(2);
+            }
+        } else if !end_of_options && arg == "--" {
             end_of_options = true;
         } else if !end_of_options && arg.as_encoded_bytes().starts_with(b"-") && arg != "-" {
             let letters = match (name, arg.to_str()) {
@@ -83,12 +107,17 @@ pub fn run(tool: Option<&str>) -> ExitCode {
                 ("readelf", Some("--symbols" | "--syms")) => "s",
                 ("readelf", Some("--relocs")) => "r",
                 ("readelf", Some("--all")) => "a",
+                ("readelf", Some("-wL" | "--debug-dump=decodedline")) => "L",
                 ("nm", Some("--extern-only")) => "g",
                 ("nm", Some("--undefined-only")) => "u",
                 ("nm", Some("--numeric-sort")) => "n",
+                ("nm", Some("--demangle")) => "C",
+                ("nm", Some("--dynamic")) => "D",
+                ("nm", Some("--print-size")) => "S",
                 ("objdump", Some("--file-headers")) => "f",
                 ("objdump", Some("--section-headers" | "--headers")) => "h",
                 ("objdump", Some("--full-contents")) => "s",
+                ("objdump", Some("--disassemble")) => "d",
                 (_, Some(short)) if !short.starts_with("--") => &short[1..],
                 _ => "",
             };
@@ -157,10 +186,14 @@ fn inspect_file(
 
 fn command_info(name: &str) -> Option<(&'static str, &'static str, &'static str)> {
     Some(match name {
-        "readelf" => ("readelf", "Usage: readelf [-hSlsra] FILE...", "hSlsra"),
-        "nm" => ("nm", "Usage: nm [-gun] FILE...", "gun"),
+        "readelf" => ("readelf", "Usage: readelf [-hSlsraL] FILE...", "hSlsraL"),
+        "nm" => ("nm", "Usage: nm [-gunCDS] FILE...", "gunCDS"),
         "size" => ("size", "Usage: size FILE...", ""),
-        "objdump" => ("objdump", "Usage: objdump [-fhs] FILE...", "fhs"),
+        "objdump" => (
+            "objdump",
+            "Usage: objdump [-fhsd] [-M intel] FILE...",
+            "fhsd",
+        ),
         _ => return None,
     })
 }

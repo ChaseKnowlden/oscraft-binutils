@@ -190,6 +190,20 @@ pub fn readelf(
             }
         }
     }
+    if options.contains(&'L') {
+        writeln!(out, "Decoded DWARF line table:")?;
+        for row in crate::dwarf::lines(elf)? {
+            writeln!(
+                out,
+                "{:#x} {:#x} {}:{}",
+                row.address,
+                row.end,
+                row.path.display(),
+                row.line
+            )?;
+        }
+    }
+
     Ok(())
 }
 
@@ -202,7 +216,13 @@ pub fn nm(
 ) -> Result {
     let mut symbols = Vec::new();
     for index in 0..elf.header.section_count {
-        if elf.section(index)?.kind != SHT_SYMTAB {
+        if elf.section(index)?.kind
+            != if options.contains(&'D') {
+                SHT_DYNSYM
+            } else {
+                SHT_SYMTAB
+            }
+        {
             continue;
         }
         for symbol in elf.symbols(index)? {
@@ -234,15 +254,25 @@ pub fn nm(
     }
     for symbol in symbols {
         let kind = symbol_letter(elf, &symbol)?;
+        let label = name(symbol.name);
+        let label = if options.contains(&'C') {
+            crate::demangle::name(&label)
+        } else {
+            label
+        };
         if symbol.is_undefined() {
-            writeln!(out, "                 {kind} {}", name(symbol.name))?;
+            writeln!(out, "                 {kind} {label}")?;
         } else {
             let value = if symbol.section_index == SHN_COMMON && !symbol.extended_section_index {
                 symbol.size
             } else {
                 symbol.value
             };
-            writeln!(out, "{value:016x} {kind} {}", name(symbol.name))?;
+            if options.contains(&'S') && symbol.size != 0 {
+                writeln!(out, "{value:016x} {:016x} {kind} {label}", symbol.size)?;
+            } else {
+                writeln!(out, "{value:016x} {kind} {label}")?;
+            };
         }
     }
     Ok(())
@@ -375,6 +405,34 @@ pub fn objdump(elf: &Elf<'_>, path: &Path, options: &[char], out: &mut impl Writ
             }
         }
     }
+    if options.contains(&'d') {
+        for index in 1..elf.header.section_count {
+            let section = elf.section(index)?;
+            if section.flags & SHF_EXECINSTR == 0 {
+                continue;
+            }
+            let bytes = elf.section_data(&section)?;
+            if bytes.is_empty() {
+                continue;
+            }
+            writeln!(out, "\nDisassembly of section {}:", name(section.name))?;
+            let mut offset = 0;
+            while offset < bytes.len() {
+                let address = section
+                    .address
+                    .checked_add(offset as u64)
+                    .ok_or("instruction address overflow")?;
+                let (length, instruction) = crate::disasm::instruction(&bytes[offset..], address);
+                write!(out, "  {address:x}:")?;
+                for byte in &bytes[offset..offset + length] {
+                    write!(out, " {byte:02x}")?;
+                }
+                writeln!(out, "\t{instruction}")?;
+                offset += length;
+            }
+        }
+    }
+
     Ok(())
 }
 

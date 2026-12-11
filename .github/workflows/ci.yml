@@ -42,6 +42,8 @@ jobs:
         run: python3 fixtures/check-production.py
       - name: Verify GNU static link and binary interoperability
         run: python3 fixtures/check-static.py
+      - name: Verify disassembly, DWARF, and extended link modes
+        run: python3 fixtures/check-compat.py
 
   boot:
     name: QEMU OVMF boot fixture

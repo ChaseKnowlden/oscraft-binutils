@@ -40,10 +40,11 @@ The first target is little-endian ELF64 on x86-64, matching the oscraft kernel. 
 
 ## 4. Expand GNU compatibility
 
-- [ ] Finish the first architecture's instruction encoding and decoding as needed for `as` and `objdump`. Add DWARF reading and `addr2line`, along with demangling and fuller symbol inspection.
-- [ ] Expand linker scripts and linking modes from real workloads, covering relocatable links, section garbage collection, symbol versioning, shared objects, and dynamic linking as demand warrants.
+- [x] Add Intel-syntax x86-64 disassembly for the assembler's instruction subset, uncompressed DWARF line tables, `addr2line`, and basic demangling and symbol inspection.
+- [x] Add relocatable RELA links, static library search, and section garbage collection with `KEEP` and forced symbols. Exercise the supported modes against GNU.
+- [ ] Expand instruction coverage, DWARF formats, scripts, symbol versioning, shared objects, and dynamic linking as downstream workloads require them.
 - [ ] Add architectures, endianness variants, and object formats incrementally. For each addition, specify the ABI and test assembly, disassembly, relocation, linking, and interoperability where supported.
-- [ ] Track the rest of the GNU Binutils command inventory in the compatibility matrix. Prioritize additions by oscraft and downstream needs.
+- [x] Record the supported target, tools, and options, and track pending GNU commands in the [compatibility matrix](README.md#compatibility-matrix).
 
 **Exit criterion** — Every supported tool, option, format, and target is recorded in the compatibility matrix with test coverage. Newly supported targets have an end-to-end fixture.
 

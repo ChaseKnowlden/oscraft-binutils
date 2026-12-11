@@ -263,6 +263,9 @@ impl Assembler {
         if args.is_empty() {
             return self.emit(match word {
                 "nop" => &[0x90],
+                "int3" => &[0xcc],
+                "endbr64" => &[0xf3, 0x0f, 0x1e, 0xfa],
+                "lodsb" => &[0xac],
                 "ret" => &[0xc3],
                 "syscall" => &[0x0f, 0x05],
                 "sysretq" => &[0x48, 0x0f, 0x07],
@@ -289,16 +292,22 @@ impl Assembler {
                     (if word == "call" { 0xd0 } else { 0xe0 }) | (reg.id & 7),
                 ])
             }
-            ("call" | "jmp" | "je" | "jz" | "jne" | "jnz", None, None) => {
-                let opcode: &[u8] = match word {
-                    "call" => &[0xe8],
-                    "jmp" => &[0xe9],
-                    "je" | "jz" => &[0x0f, 0x84],
-                    _ => &[0x0f, 0x85],
-                };
+            ("call" | "jmp", None, None) => {
                 let here = self.position();
-                self.emit(opcode)?;
+                self.emit(&[if word == "call" { 0xe8 } else { 0xe9 }])?;
                 self.relative(first, here, 4)
+            }
+            (word, None, None) if let Some(condition) = crate::disasm::condition(word) => {
+                let here = self.position();
+                self.emit(&[0x0f, 0x80 | condition])?;
+                self.relative(first, here, 4)
+            }
+            ("out", _, Some(src)) if first.eq_ignore_ascii_case("dx") => {
+                match src.to_ascii_lowercase().as_str() {
+                    "al" => self.emit(&[0xee]),
+                    "eax" => self.emit(&[0xef]),
+                    _ => Err("expected al or eax as out source".into()),
+                }
             }
             ("lea", Some(dst), Some(address)) => self.memory(0x8d, dst, address),
             ("mov", Some(dst), Some(address)) if address.contains('[') => {
@@ -607,6 +616,7 @@ impl Assembler {
                 global: false,
                 weak: false,
                 absolute: false,
+                common: false,
                 kind: 0,
                 value: 0,
                 size: 0,

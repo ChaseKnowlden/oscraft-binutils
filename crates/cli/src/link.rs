@@ -6,7 +6,7 @@ use std::{
 use oscraft_object::{
     archive,
     elf::{Elf, SHT_NOBITS, SHT_REL, SHT_RELA, SHT_SYMTAB},
-    relocatable::{Contents, Object, Section, Symbol},
+    relocatable::{Contents, Object, Relocation, Section, Symbol},
 };
 
 use crate::link_script::{self, Command, Script, align};
@@ -203,12 +203,16 @@ pub fn link(
     script: &Script,
     entry: Option<&str>,
     base: u64,
+    mode: Mode,
+    forced: &[String],
 ) -> Result<Vec<u8>> {
     let entry = entry.or(script.entry.as_deref()).unwrap_or("_start");
     let mut link = Link::default();
-    if link_script::integer(entry).is_err() {
+    if mode != Mode::Relocatable && link_script::integer(entry).is_err() {
         link.unresolved.insert(entry.as_bytes());
     }
+    link.unresolved
+        .extend(forced.iter().map(|name| name.as_bytes()));
     for (path, bytes) in files {
         if bytes.starts_with(b"!<arch>\n") {
             link.add_archive(path, bytes)?;
@@ -216,7 +220,17 @@ pub fn link(
             link.add(Input::parse(path.clone(), bytes)?)?;
         }
     }
-    let mut output = layout(&link, script, base)?;
+    if mode == Mode::Relocatable {
+        let mut output = layout(&link, script, 0, None, mode)?;
+        copy_relocations(&link, &mut output)?;
+        return Ok(output.object.write()?);
+    }
+    let live = if mode == Mode::GarbageCollect {
+        Some(live_sections(&link, script, entry, forced)?)
+    } else {
+        None
+    };
+    let mut output = layout(&link, script, base, live.as_ref(), mode)?;
     apply_relocations(&link, &mut output)?;
     let entry = match link_script::integer(entry) {
         Ok(address) => address,
@@ -238,6 +252,7 @@ pub fn link(
                 global: true,
                 weak: matches!(definition, Definition::Symbol { weak: true, .. }),
                 absolute: location.is_none(),
+                common: false,
                 value,
                 size,
                 kind,
@@ -260,6 +275,7 @@ pub fn link(
                     global: false,
                     weak: false,
                     absolute: location.is_none(),
+                    common: false,
                     value,
                     size: symbol.size,
                     kind: symbol.kind,
@@ -270,7 +286,100 @@ pub fn link(
     Ok(output.object.write_executable(&output.addresses, entry)?)
 }
 
-fn layout(link: &Link<'_>, script: &Script, base: u64) -> Result<Output> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Executable,
+    GarbageCollect,
+    Relocatable,
+}
+
+type LiveSections = BTreeSet<(usize, u64)>;
+
+fn live_sections(
+    link: &Link<'_>,
+    script: &Script,
+    entry: &str,
+    forced: &[String],
+) -> Result<LiveSections> {
+    if link_script::integer(entry).is_ok() {
+        return Err("--gc-sections requires a symbolic entry point".into());
+    }
+    let definition_section = |definition: &Definition| match *definition {
+        Definition::Symbol { input, symbol, .. } => {
+            let section = link.inputs[input].symbols[symbol].section_index;
+            (u64::from(section) < link.inputs[input].elf.header.section_count)
+                .then_some((input, u64::from(section)))
+        }
+        Definition::Common { .. } => None,
+    };
+    let mut pending: Vec<_> = std::iter::once(entry)
+        .chain(forced.iter().map(String::as_str))
+        .filter_map(|name| {
+            link.definitions
+                .get(name.as_bytes())
+                .and_then(definition_section)
+        })
+        .collect();
+    let mut relocations = BTreeMap::<_, Vec<_>>::new();
+    for (id, input) in link.inputs.iter().enumerate() {
+        for index in 1..input.elf.header.section_count {
+            let section = input.elf.section(index)?;
+            if matches!(section.kind, SHT_REL | SHT_RELA) {
+                relocations
+                    .entry((id, u64::from(section.info)))
+                    .or_default()
+                    .push(index);
+            } else if section.flags & 2 != 0 {
+                let name = std::str::from_utf8(section.name)?;
+                if section.flags & 0x20_0000 != 0 || script.commands.iter().any(|command| {
+                    matches!(command, Command::Output { keep, .. } if keep.iter().any(|pattern| link_script::matches(pattern, name)))
+                }) {
+                    pending.push((id, index));
+                }
+            }
+        }
+    }
+    let mut live = BTreeSet::new();
+    while let Some(key @ (id, _)) = pending.pop() {
+        if !live.insert(key) {
+            continue;
+        }
+        let input = &link.inputs[id];
+        for &table in relocations.get(&key).into_iter().flatten() {
+            if input.symtab != Some(u64::from(input.elf.section(table)?.link)) {
+                return Err("relocation table does not refer to the static symbol table".into());
+            }
+            for relocation in input.elf.relocations(table)? {
+                let relocation = relocation?;
+                if relocation.kind == 0 {
+                    continue;
+                }
+                let symbol = &input.symbols[relocation.symbol_index as usize];
+                if symbol.binding == 0 && !symbol.is_undefined() {
+                    let index = u64::from(symbol.section_index);
+                    if index < input.elf.header.section_count {
+                        pending.push((id, index));
+                    }
+                } else if let Some(key) = link
+                    .definitions
+                    .get(symbol.name)
+                    .and_then(definition_section)
+                {
+                    pending.push(key);
+                }
+            }
+        }
+    }
+    Ok(live)
+}
+
+fn layout(
+    link: &Link<'_>,
+    script: &Script,
+    base: u64,
+    live: Option<&LiveSections>,
+    mode: Mode,
+) -> Result<Output> {
     let mut pieces = Vec::new();
     let mut output = Output {
         object: Object::default(),
@@ -285,6 +394,9 @@ fn layout(link: &Link<'_>, script: &Script, base: u64) -> Result<Output> {
     for (input, file) in link.inputs.iter().enumerate() {
         for index in 1..file.elf.header.section_count {
             let section = file.elf.section(index)?;
+            if live.is_some_and(|live| section.flags & 2 != 0 && !live.contains(&(input, index))) {
+                continue;
+            }
             if !matches!(section.kind, 1 | 7 | SHT_NOBITS | 0x7000_0001) {
                 if section.flags & 2 != 0 && section.size != 0 {
                     return Err(format!(
@@ -322,6 +434,7 @@ fn layout(link: &Link<'_>, script: &Script, base: u64) -> Result<Output> {
                 name,
                 address,
                 patterns,
+                ..
             } => {
                 let mut group = Group {
                     name: name.clone(),
@@ -347,7 +460,7 @@ fn layout(link: &Link<'_>, script: &Script, base: u64) -> Result<Output> {
     let explicit_count = groups.len();
     let mut orphans = BTreeMap::<_, Vec<_>>::new();
     for piece in pieces.into_iter().flatten() {
-        let name = if script.commands.is_empty() {
+        let name = if script.commands.is_empty() && mode != Mode::Relocatable {
             [".text", ".rodata", ".data", ".bss"]
                 .into_iter()
                 .find(|prefix| {
@@ -363,7 +476,8 @@ fn layout(link: &Link<'_>, script: &Script, base: u64) -> Result<Output> {
         };
         orphans.entry(name.to_owned()).or_default().push(piece);
     }
-    if !groups.iter().any(|group| group.name == ".bss")
+    if mode != Mode::Relocatable
+        && !groups.iter().any(|group| group.name == ".bss")
         && link
             .definitions
             .values()
@@ -398,7 +512,14 @@ fn layout(link: &Link<'_>, script: &Script, base: u64) -> Result<Output> {
             .map(|address| address.resolve(location))
             .transpose()?;
         let id = output.object.sections.len();
-        let Some(mut section) = merge_group(link, &mut output, group, address.unwrap_or(0))? else {
+        let Some(mut section) = merge_group(
+            link,
+            &mut output,
+            group,
+            address.unwrap_or(0),
+            mode != Mode::Relocatable,
+        )?
+        else {
             continue;
         };
         if section.flags & 2 != 0 {
@@ -408,12 +529,19 @@ fn layout(link: &Link<'_>, script: &Script, base: u64) -> Result<Output> {
                     section.alignment = section.alignment.min(1u64 << address.trailing_zeros());
                 }
             } else {
-                if index >= explicit_count && !section.contents.is_empty() {
+                if mode != Mode::Relocatable
+                    && index >= explicit_count
+                    && !section.contents.is_empty()
+                {
                     location = align(location, 4096)?;
                 }
                 location = align(location, section.alignment)?;
             }
-            output.addresses.push(location);
+            output.addresses.push(if mode == Mode::Relocatable {
+                0
+            } else {
+                location
+            });
             location = location
                 .checked_add(section.contents.len())
                 .ok_or("output address overflow")?;
@@ -437,6 +565,7 @@ fn merge_group(
     output: &mut Output,
     group: Group<'_, '_>,
     base: u64,
+    allocate_common: bool,
 ) -> Result<Option<Section>> {
     let id = output.object.sections.len();
     let mut section = Section {
@@ -471,7 +600,7 @@ fn merge_group(
         let alignment = piece.section.alignment.max(1);
         section.alignment = section.alignment.max(alignment);
         // Merge/string/link-order flags describe input records, not merged output.
-        section.flags |= piece.section.flags & 7;
+        section.flags |= piece.section.flags & (7 | 0x20_0000);
         let offset = align_offset(base, section.contents.len(), alignment)?;
         let end = offset
             .checked_add(piece.section.size)
@@ -491,7 +620,7 @@ fn merge_group(
             }
         }
     }
-    if section.name == ".bss" {
+    if allocate_common && section.name == ".bss" {
         for (name, definition) in &link.definitions {
             if let Definition::Common { size, alignment } = definition {
                 let Contents::ZeroFill(length) = &mut section.contents else {
@@ -581,6 +710,149 @@ fn address(output: &Output, location: Location) -> Result<u64> {
         .ok_or("address overflow")?)
 }
 
+fn copy_relocations(link: &Link<'_>, output: &mut Output) -> Result<()> {
+    let mut globals = BTreeMap::new();
+    for (&name, &definition) in &link.definitions {
+        let (value, location, size, kind, common) = match definition {
+            Definition::Common { size, alignment } => (alignment, None, size, 1, true),
+            _ => {
+                let (value, location, size, kind) =
+                    definition_value(link, output, name, definition)?;
+                (value, location, size, kind, false)
+            }
+        };
+        globals.insert(name, output.object.symbols.len());
+        output.object.symbols.push(Symbol {
+            name: std::str::from_utf8(name)?.into(),
+            global: true,
+            weak: matches!(definition, Definition::Symbol { weak: true, .. }),
+            absolute: location.is_none() && !common,
+            common,
+            section: location.map(|loc| loc.section),
+            kind,
+            size,
+            value,
+        });
+    }
+    let mut locals = BTreeMap::new();
+    for (input, file) in link.inputs.iter().enumerate() {
+        for id in 1..file.elf.header.section_count {
+            let table = file.elf.section(id)?;
+            if !matches!(table.kind, SHT_REL | SHT_RELA) {
+                continue;
+            }
+            let Some(target) = output.locations[input][table.info as usize] else {
+                continue;
+            };
+            if file.symtab != Some(u64::from(table.link)) {
+                return Err("relocation table does not refer to the static symbol table".into());
+            }
+            let input_section = file.elf.section(u64::from(table.info))?;
+            for record in file.elf.relocations(id)? {
+                let record = record?;
+                if record.kind == 0 {
+                    continue;
+                }
+                let width = relocation_encoding(record.kind)?.0;
+                relocation_range(target.offset, record.offset, width, input_section.size)?;
+                let symbol_index = record.symbol_index as usize;
+                let source = &file.symbols[symbol_index];
+                let mut adjustment = 0;
+                let symbol = if source.binding != 0 {
+                    if let Some(&symbol) = globals.get(source.name) {
+                        if source.binding == 1 && !link.definitions.contains_key(source.name) {
+                            output.object.symbols[symbol].weak = false;
+                        }
+                        symbol
+                    } else {
+                        let symbol = output.object.symbols.len();
+                        globals.insert(source.name, symbol);
+                        output.object.symbols.push(Symbol {
+                            name: std::str::from_utf8(source.name)?.into(),
+                            global: true,
+                            weak: source.binding == 2,
+                            absolute: false,
+                            common: false,
+                            section: None,
+                            value: 0,
+                            size: 0,
+                            kind: source.kind,
+                        });
+                        symbol
+                    }
+                } else {
+                    let key = (input, symbol_index);
+                    let (mut value, location) = if symbol_index == 0 {
+                        (0, None)
+                    } else {
+                        defined_symbol(output, input, source)?
+                    };
+                    if source.kind == 3 {
+                        adjustment = value;
+                        value = 0;
+                    }
+                    if let Some(&symbol) = locals.get(&key) {
+                        symbol
+                    } else {
+                        let symbol = output.object.symbols.len();
+                        locals.insert(key, symbol);
+                        output.object.symbols.push(Symbol {
+                            name: std::str::from_utf8(source.name)?.into(),
+                            global: false,
+                            weak: false,
+                            absolute: location.is_none(),
+                            common: false,
+                            section: location.map(|loc| loc.section),
+                            value,
+                            size: source.size,
+                            kind: source.kind,
+                        });
+                        symbol
+                    }
+                };
+                let offset = target
+                    .offset
+                    .checked_add(record.offset)
+                    .ok_or("relocation offset overflow")?;
+                let addend = record
+                    .addend
+                    .ok_or("relocatable links require RELA records")?;
+                let addend = i64::try_from(i128::from(addend) + i128::from(adjustment))?;
+                output.object.sections[target.section]
+                    .relocations
+                    .push(Relocation {
+                        offset,
+                        symbol,
+                        addend,
+                        kind: record.kind,
+                    });
+            }
+        }
+        for (index, symbol) in file.symbols.iter().enumerate() {
+            if symbol.binding == 0
+                && !symbol.name.is_empty()
+                && !symbol.is_undefined()
+                && !matches!(symbol.kind, 3 | 4)
+                && !locals.contains_key(&(input, index))
+            {
+                let (value, location) = defined_symbol(output, input, symbol)?;
+                output.object.symbols.push(Symbol {
+                    name: std::str::from_utf8(symbol.name)?.into(),
+                    global: false,
+                    weak: false,
+                    absolute: location.is_none(),
+                    common: false,
+                    section: location.map(|loc| loc.section),
+                    value,
+                    size: symbol.size,
+                    kind: symbol.kind,
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
 fn apply_relocations(link: &Link<'_>, output: &mut Output) -> Result<()> {
     for (input, file) in link.inputs.iter().enumerate() {
         for id in 1..file.elf.header.section_count {
@@ -605,6 +877,21 @@ fn apply_relocations(link: &Link<'_>, output: &mut Output) -> Result<()> {
                     continue;
                 }
                 let symbol = &file.symbols[relocation.symbol_index as usize];
+                if input_section.flags & 2 == 0 {
+                    let defined_in_discarded =
+                        |object: usize, symbol: &oscraft_object::elf::Symbol<'_>| {
+                            output.locations[object]
+                                .get(symbol.section_index as usize)
+                                .is_some_and(Option::is_none)
+                                && !symbol.is_undefined()
+                        };
+                    if (symbol.binding == 0 && defined_in_discarded(input, symbol))
+                        || matches!(link.definitions.get(symbol.name), Some(Definition::Symbol { input, symbol, .. })
+                            if defined_in_discarded(*input, &link.inputs[*input].symbols[*symbol]))
+                    {
+                        continue;
+                    }
+                }
                 let value = if symbol.binding == 0 && !symbol.is_undefined() {
                     defined_symbol(output, input, symbol)?.0
                 } else if let Some(definition) = link.definitions.get(symbol.name) {
@@ -622,22 +909,8 @@ fn apply_relocations(link: &Link<'_>, output: &mut Output) -> Result<()> {
                 let place = address(output, target)?
                     .checked_add(relocation.offset)
                     .ok_or("relocation address overflow")?;
-                let (width, signed, relative) = match relocation.kind {
-                    1 => (8, false, false),
-                    2 | 4 => (4, true, true),
-                    10 => (4, false, false),
-                    11 => (4, true, false),
-                    12 => (2, false, false),
-                    13 => (2, true, true),
-                    14 => (1, false, false),
-                    15 => (1, true, true),
-                    24 => (8, true, true),
-                    kind => {
-                        return Err(
-                            format!("{}: unsupported x86-64 relocation {kind}", file.path).into(),
-                        );
-                    }
-                };
+                let (width, signed, relative) = relocation_encoding(relocation.kind)
+                    .map_err(|error| format!("{}: {error}", file.path))?;
                 let field =
                     relocation_range(target.offset, relocation.offset, width, input_section.size)?;
                 let Contents::Bytes(bytes) = &mut output.object.sections[target.section].contents
@@ -677,6 +950,21 @@ fn apply_relocations(link: &Link<'_>, output: &mut Output) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn relocation_encoding(kind: u32) -> Result<(u64, bool, bool)> {
+    Ok(match kind {
+        1 => (8, false, false),
+        2 | 4 => (4, true, true),
+        10 => (4, false, false),
+        11 => (4, true, false),
+        12 => (2, false, false),
+        13 => (2, true, true),
+        14 => (1, false, false),
+        15 => (1, true, true),
+        24 => (8, true, true),
+        kind => return Err(format!("unsupported x86-64 relocation {kind}").into()),
+    })
 }
 
 fn relocation_range(base: u64, offset: u64, width: u64, size: u64) -> Result<Range<usize>> {
@@ -741,6 +1029,8 @@ mod tests {
             &script,
             None,
             0,
+            Mode::Executable,
+            &[],
         )
         .unwrap();
         let elf = Elf::parse(&image).unwrap();

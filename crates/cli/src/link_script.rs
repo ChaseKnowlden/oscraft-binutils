@@ -12,6 +12,7 @@ pub enum Command {
         name: String,
         address: Option<Address>,
         patterns: Vec<String>,
+        keep: Vec<String>,
     },
 }
 
@@ -67,6 +68,7 @@ pub fn parse(source: &str) -> Result<Script, String> {
                     input.expect(":")?;
                     input.expect("{")?;
                     let mut patterns = Vec::new();
+                    let mut roots = Vec::new();
                     while input.peek() != Some("}") {
                         let keep = input.peek() == Some("KEEP");
                         if keep {
@@ -76,7 +78,11 @@ pub fn parse(source: &str) -> Result<Script, String> {
                         input.expect("*")?;
                         input.expect("(")?;
                         while input.peek() != Some(")") {
-                            patterns.push(input.word()?.to_owned());
+                            let pattern = input.word()?.to_owned();
+                            if keep {
+                                roots.push(pattern.clone());
+                            }
+                            patterns.push(pattern);
                         }
                         input.expect(")")?;
                         if keep {
@@ -91,6 +97,7 @@ pub fn parse(source: &str) -> Result<Script, String> {
                         name: name.to_owned(),
                         address,
                         patterns,
+                        keep: roots,
                     });
                 }
                 input.expect("}")?;
