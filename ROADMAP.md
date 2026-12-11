@@ -51,7 +51,7 @@ The first target is little-endian ELF64 on x86-64, matching the oscraft kernel. 
 ## 5. Release and maintain
 
 - [x] Document [installation](README.md#installation) and target compatibility, and prepare versioned source and binary publication with release notes and checksums.
-- [ ] Publish the first version tag and verify the downloaded release assets.
+- [x] Publish v0.1.0 and verify the downloaded source, x86-64 Linux, and Apple Silicon macOS archives against the published SHA-256 checksums. [Release](https://github.com/ChaseKnowlden/oscraft-binutils/releases/tag/v0.1.0) · [Successful workflow run](https://github.com/ChaseKnowlden/oscraft-binutils/actions/runs/48794776619/attempts/2) · [SHA256SUMS](https://github.com/ChaseKnowlden/oscraft-binutils/releases/download/v0.1.0/SHA256SUMS)
 - [x] Gate publication on Rust tests, GNU differential tests, mixed-toolchain interoperability, the QEMU/OVMF boot fixture, native package checks, and parser fuzz smoke tests. Preserve failing fuzz inputs as CI artifacts and replay checked-in regressions.
 - [x] Track startup time, throughput, peak memory use, and output size on representative workloads in per-host CI benchmark reports.
 
