@@ -2,7 +2,11 @@
 
 mod assemble;
 mod inspect;
+mod link;
+mod link_script;
 mod produce;
+mod rewrite;
+mod static_tools;
 
 use std::{
     env,
@@ -13,8 +17,7 @@ use std::{
     process::ExitCode,
 };
 
-const ROOT_USAGE: &str =
-    "Usage: oscraft-binutils <readelf|nm|size|objdump|as|ar|ranlib> [options] FILE...";
+const ROOT_USAGE: &str = "Usage: oscraft-binutils <readelf|nm|size|objdump|as|ar|ranlib|ld|objcopy|strip> [options] FILE...";
 
 pub fn run(tool: Option<&str>) -> ExitCode {
     let mut args = env::args_os().skip(1).peekable();
@@ -26,14 +29,24 @@ pub fn run(tool: Option<&str>) -> ExitCode {
         }
         Some(arg) => arg,
     };
-    if let Some(tool @ ("as" | "ar" | "ranlib")) = command.to_str() {
+    if let Some(tool @ ("as" | "ar" | "ranlib" | "ld" | "objcopy" | "strip")) = command.to_str() {
+        let static_tool = matches!(tool, "ld" | "objcopy" | "strip");
         if args.peek().is_some_and(help) {
-            return print(produce::usage(tool));
+            return print(if static_tool {
+                static_tools::usage(tool)
+            } else {
+                produce::usage(tool)
+            });
         }
         if args.peek().is_some_and(version) {
             return print(&format!("{tool} {}", env!("CARGO_PKG_VERSION")));
         }
-        return match produce::run(tool, args) {
+        let result = if static_tool {
+            static_tools::run(tool, args)
+        } else {
+            produce::run(tool, args)
+        };
+        return match result {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("{tool}: {error}");

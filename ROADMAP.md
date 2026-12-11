@@ -31,9 +31,10 @@ The first target is little-endian ELF64 on x86-64, matching the oscraft kernel. 
 
 ## 3. Link and boot oscraft
 
-- [ ] Implement static `ld` support for relocatable ELF objects and archives, including symbol resolution, archive member selection, section placement, alignment, entry points, and the first target's required relocations.
-- [ ] Implement the linker-script directives used by oscraft and test section addresses, load segments, and image layout. Add `objcopy` for section selection and raw binary export, plus `strip` for the symbol and debug-section removal modes needed by the build.
-- [ ] Build oscraft with the Rust tools and boot the resulting image in the project's supported emulator. Keep mixed GNU and Rust pipelines in CI to test interoperability in both directions.
+- [x] Implement static `ld` support for relocatable ELF objects and archives, including symbol resolution, archive member selection, section placement, alignment, entry points, and the first target's required relocations.
+- [x] Implement the [linker-script subset for the boot fixture](README.md#static-linking-and-binary-editing) and test section addresses, load segments, and image layout. Add `objcopy` for section selection and raw binary export, plus `strip` for symbol and debug-section removal.
+- [x] Verify mixed GNU and Rust pipelines in both directions and boot the [freestanding fixture in QEMU with OVMF](README.md#emulator-checkpoint).
+- [ ] Build and boot the parent oscraft operating system when its kernel, UEFI loader, and image build are available. Confirm the final layout and script requirements against that build.
 
 **Exit criterion** — A reproducible oscraft build produces a bootable image using the Rust assembler, archiver, linker, and any required image conversion. The emulator reaches a documented boot checkpoint.
 

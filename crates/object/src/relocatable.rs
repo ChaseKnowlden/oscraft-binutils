@@ -1,4 +1,4 @@
-//! Serializer for little-endian x86-64 ELF relocatable objects.
+//! Serializer for little-endian x86-64 ELF objects and static executables.
 
 #[derive(Default)]
 pub struct Object {
@@ -36,6 +36,8 @@ pub struct Symbol {
     pub name: String,
     pub section: Option<usize>,
     pub global: bool,
+    pub weak: bool,
+    pub absolute: bool,
     pub kind: u8,
     pub value: u64,
     pub size: u64,
@@ -53,6 +55,7 @@ struct Header {
     name: u32,
     kind: u32,
     flags: u64,
+    address: u64,
     offset: u64,
     size: u64,
     link: u32,
@@ -63,20 +66,125 @@ struct Header {
 
 impl Object {
     pub fn write(&self) -> Result<Vec<u8>, &'static str> {
-        let mut file = vec![0; 64];
-        let mut headers = vec![Header::default()];
-        let mut section_names = vec![0];
-        let mut section_indexes = Vec::with_capacity(self.sections.len());
+        self.serialize(None)
+    }
+
+    /// Write a static executable with one virtual address per output section.
+    pub fn write_executable(&self, addresses: &[u64], entry: u64) -> Result<Vec<u8>, &'static str> {
+        if addresses.len() != self.sections.len()
+            || self
+                .sections
+                .iter()
+                .any(|section| !section.relocations.is_empty())
+        {
+            return Err("invalid executable section layout");
+        }
+        self.serialize(Some((addresses, entry)))
+    }
+
+    fn serialize(&self, executable: Option<(&[u64], u64)>) -> Result<Vec<u8>, &'static str> {
         for section in &self.sections {
             if !section.alignment.is_power_of_two() || section.alignment > 1 << 20 {
                 return Err("invalid section alignment");
             }
+        }
+        let segments = match executable {
+            Some((addresses, entry)) => self.segments(addresses, entry)?,
+            None => Vec::new(),
+        };
+        // Map the ELF headers read-only when there is space below the first
+        // payload page. Linux uses this mapping to expose AT_PHDR.
+        let header_span = (64 + 56 * (segments.len() + 2)).next_multiple_of(4096);
+        let headers_address = segments
+            .first()
+            .and_then(|first| (first.address & !4095).checked_sub(header_span as u64));
+        let extra_headers =
+            usize::from(executable.is_some()) + usize::from(headers_address.is_some());
+        let program_count = u16::try_from(segments.len() + extra_headers)
+            .map_err(|_| "too many program headers")?;
+        if program_count == u16::MAX {
+            return Err("too many program headers");
+        }
+        let header_length = 64 + 56 * usize::from(program_count);
+        let mut file = vec![0; header_length];
+        if let Some(address) = headers_address {
+            program_header(
+                &mut file,
+                0,
+                1,
+                4,
+                [
+                    0,
+                    address,
+                    address,
+                    header_length as u64,
+                    header_length as u64,
+                    4096,
+                ],
+            );
+        }
+        let mut load_offsets = vec![None; self.sections.len()];
+        if let Some((addresses, _)) = executable {
+            for (index, segment) in segments.iter().enumerate() {
+                let offset = aligned(file.len(), segment.alignment as usize)
+                    + (segment.address % segment.alignment) as usize;
+                let file_size = usize::try_from(segment.file_end - segment.address)
+                    .map_err(|_| "load segment is too large")?;
+                let end = offset
+                    .checked_add(file_size)
+                    .ok_or("load segment is too large")?;
+                file.try_reserve(end - file.len())
+                    .map_err(|_| "load segment is too large")?;
+                file.resize(end, 0);
+                for &id in &segment.sections {
+                    let displacement = usize::try_from(addresses[id] - segment.address)
+                        .map_err(|_| "section offset overflow")?;
+                    let start = offset
+                        .checked_add(displacement)
+                        .ok_or("section offset overflow")?;
+                    load_offsets[id] = Some(start);
+                    if let Contents::Bytes(bytes) = &self.sections[id].contents {
+                        file[start..start + bytes.len()].copy_from_slice(bytes);
+                    }
+                }
+                program_header(
+                    &mut file,
+                    index + usize::from(headers_address.is_some()),
+                    1,
+                    segment.flags,
+                    [
+                        offset as u64,
+                        segment.address,
+                        segment.address,
+                        file_size as u64,
+                        segment.memory_end - segment.address,
+                        segment.alignment,
+                    ],
+                );
+            }
+        }
+        if executable.is_some() {
+            program_header(
+                &mut file,
+                usize::from(program_count) - 1,
+                0x6474_e551,
+                6,
+                [0, 0, 0, 0, 0, 16],
+            );
+        }
+        let mut headers = vec![Header::default()];
+        let mut section_names = vec![0];
+        let mut section_indexes = Vec::with_capacity(self.sections.len());
+        for (id, section) in self.sections.iter().enumerate() {
             section_indexes.push(index(headers.len())?);
-            let offset = aligned(file.len(), section.alignment as usize);
+            let offset =
+                load_offsets[id].unwrap_or_else(|| aligned(file.len(), section.alignment as usize));
             let kind = match &section.contents {
                 Contents::Bytes(bytes) => {
-                    file.resize(offset, 0);
-                    file.extend(bytes);
+                    if load_offsets[id].is_none() {
+                        file.resize(offset, 0);
+                        file.extend(bytes);
+                    }
                     1
                 }
                 Contents::ZeroFill(_) => 8,
@@ -85,6 +193,7 @@ impl Object {
                 kind,
                 name: add_string(&mut section_names, &section.name)?,
                 flags: section.flags,
+                address: executable.map_or(0, |(addresses, _)| addresses[id]),
                 offset: offset as u64,
                 size: section.contents.len(),
                 alignment: section.alignment,
@@ -110,6 +219,7 @@ impl Object {
                     Some(section) => *section_indexes
                         .get(section)
                         .ok_or("invalid symbol section")?,
+                    None if symbol.absolute => 0xfff1,
                     None if global => 0,
                     None => return Err("undefined local symbol"),
                 };
@@ -119,7 +229,8 @@ impl Object {
                 symbol_indexes[id] =
                     u32::try_from(symbols.len() / 24).map_err(|_| "too many symbols")?;
                 symbols.extend(add_string(&mut symbol_names, &symbol.name)?.to_le_bytes());
-                symbols.extend([(u8::from(global) << 4) | symbol.kind, 0]);
+                let binding = if symbol.weak { 2 } else { u8::from(global) };
+                symbols.extend([(binding << 4) | symbol.kind, 0]);
                 symbols.extend(section.to_le_bytes());
                 symbols.extend(symbol.value.to_le_bytes());
                 symbols.extend(symbol.size.to_le_bytes());
@@ -213,7 +324,15 @@ impl Object {
         let count = index(headers.len())?;
         file.resize(section_offset, 0);
         file[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-        file[16..18].copy_from_slice(&1u16.to_le_bytes());
+        if let Some((_, entry)) = executable {
+            file[16..18].copy_from_slice(&2u16.to_le_bytes());
+            file[24..32].copy_from_slice(&entry.to_le_bytes());
+            file[32..40].copy_from_slice(&64u64.to_le_bytes());
+            file[54..56].copy_from_slice(&56u16.to_le_bytes());
+            file[56..58].copy_from_slice(&program_count.to_le_bytes());
+        } else {
+            file[16..18].copy_from_slice(&1u16.to_le_bytes());
+        }
         file[18..20].copy_from_slice(&62u16.to_le_bytes());
         file[20..24].copy_from_slice(&1u32.to_le_bytes());
         file[40..48].copy_from_slice(&(section_offset as u64).to_le_bytes());
@@ -225,7 +344,7 @@ impl Object {
             file.extend(header.name.to_le_bytes());
             file.extend(header.kind.to_le_bytes());
             file.extend(header.flags.to_le_bytes());
-            file.extend(0u64.to_le_bytes()); // sh_addr
+            file.extend(header.address.to_le_bytes());
             file.extend(header.offset.to_le_bytes());
             file.extend(header.size.to_le_bytes());
             file.extend(header.link.to_le_bytes());
@@ -234,6 +353,77 @@ impl Object {
             file.extend(header.entry_size.to_le_bytes());
         }
         Ok(file)
+    }
+
+    fn segments(&self, addresses: &[u64], entry: u64) -> Result<Vec<Segment>, &'static str> {
+        let mut sections: Vec<_> = self
+            .sections
+            .iter()
+            .enumerate()
+            .filter(|(_, section)| section.flags & 2 != 0 && !section.contents.is_empty())
+            .collect();
+        sections.sort_by_key(|(id, _)| addresses[*id]);
+        let mut segments: Vec<Segment> = Vec::new();
+        let mut entry_valid = false;
+        for (id, section) in sections {
+            let address = addresses[id];
+            if !address.is_multiple_of(section.alignment) {
+                return Err("misaligned output section");
+            }
+            let end = address
+                .checked_add(section.contents.len())
+                .ok_or("section address overflow")?;
+            let file_backed = matches!(section.contents, Contents::Bytes(_));
+            let flags = 4
+                | if section.flags & 1 != 0 { 2 } else { 0 }
+                | if section.flags & 4 != 0 { 1 } else { 0 };
+            entry_valid |= flags & 1 != 0 && file_backed && (address..end).contains(&entry);
+            if let Some(segment) = segments.last_mut() {
+                if address < segment.memory_end {
+                    return Err("overlapping output sections");
+                }
+                if address / 4096 == (segment.memory_end - 1) / 4096 {
+                    segment.flags |= flags;
+                    segment.alignment = segment.alignment.max(section.alignment);
+                    segment.memory_end = end;
+                    if file_backed {
+                        segment.file_end = end;
+                    }
+                    segment.sections.push(id);
+                    continue;
+                }
+            }
+            segments.push(Segment {
+                address,
+                memory_end: end,
+                file_end: if file_backed { end } else { address },
+                flags,
+                alignment: section.alignment.max(4096),
+                sections: vec![id],
+            });
+        }
+        if !entry_valid {
+            return Err("entry point is outside executable file-backed sections");
+        }
+        Ok(segments)
+    }
+}
+
+struct Segment {
+    address: u64,
+    memory_end: u64,
+    file_end: u64,
+    flags: u32,
+    alignment: u64,
+    sections: Vec<usize>,
+}
+
+fn program_header(file: &mut [u8], index: usize, kind: u32, flags: u32, fields: [u64; 6]) {
+    let header = &mut file[64 + index * 56..64 + (index + 1) * 56];
+    header[..4].copy_from_slice(&kind.to_le_bytes());
+    header[4..8].copy_from_slice(&flags.to_le_bytes());
+    for (field, value) in header[8..].as_chunks_mut::<8>().0.iter_mut().zip(fields) {
+        *field = value.to_le_bytes();
     }
 }
 

@@ -239,7 +239,7 @@ fn save_archive(path: &Path, members: &[Member<'_>], indexed: bool) -> Result {
     write_atomic(path, &bytes, None).map_err(|error| format!("{}: {error}", path.display()).into())
 }
 
-fn write_atomic(path: &Path, contents: &[u8], mode: Option<u32>) -> io::Result<()> {
+pub fn write_atomic(path: &Path, contents: &[u8], mode: Option<u32>) -> io::Result<()> {
     static NEXT_TEMP: AtomicUsize = AtomicUsize::new(0);
     let temporary = loop {
         let serial = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);

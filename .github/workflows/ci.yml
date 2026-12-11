@@ -40,3 +40,19 @@ jobs:
           python3 fixtures/compare-gnu.py
       - name: Verify GNU object and archive interoperability
         run: python3 fixtures/check-production.py
+      - name: Verify GNU static link and binary interoperability
+        run: python3 fixtures/check-static.py
+
+  boot:
+    name: QEMU OVMF boot fixture
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install emulator, firmware, and stage-zero PE tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf clang lld
+      - run: cargo build --locked --workspace
+      - run: python3 fixtures/check-boot.py

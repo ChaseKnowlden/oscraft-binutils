@@ -4,8 +4,8 @@ An original Rust reimplementation of GNU Binutils for oscraft. See the [roadmap]
 
 ## Workspace
 
-- `crates/object` provides checked ELF64 readers, a relocatable ELF64 writer, and ordinary archive readers and writers.
-- `crates/cli` provides the assembler, archive tools, and inspection commands as standalone binaries and as `oscraft-binutils` subcommands.
+- `crates/object` provides checked ELF64 readers, writers for relocatable objects and static executables, and ordinary archive readers and writers.
+- `crates/cli` provides the assembler, linker, archive tools, binary editors, and inspection commands as standalone binaries and as `oscraft-binutils` subcommands.
 
 ## Compatibility baseline
 
@@ -101,6 +101,57 @@ interop check compares section bytes and relocation records, reads and
 updates archives in both directions, and links and runs a program using
 a mixture of Rust and GNU outputs.
 
+## Static linking and binary editing
+
+```sh
+target/debug/ld -static -m elf_x86_64 -o program start.o libstatus.a
+target/debug/strip --strip-debug -o program.nodebug program
+target/debug/objcopy -O binary -j .text program text.bin
+```
+
+- **`ld`** links x86-64 ELF64 relocatable objects and ordinary archives into
+  static ELF executables. Inputs are processed left to right. Each archive
+  is rescanned until it supplies no further needed members. The linker
+  supports local, strong, weak, absolute, and COMMON symbols. It diagnoses
+  duplicate strong definitions, unresolved references, and relocation
+  field overflows. It applies `R_X86_64_{64,PC32,PLT32,32,32S,16,PC16,8,PC8,PC64}`
+  and accepts both REL and RELA records.
+- **`ld -T SCRIPT`** supports `ENTRY(symbol)`, `SECTIONS`, location
+  assignments such as `. = 0x401000;`, output sections with an absolute
+  address or `ALIGN(n)`, `*(section-patterns)`, `KEEP`, and
+  `/DISCARD/`. Orphan sections follow the explicit layout. The default
+  entry is `_start`, and the default layout starts at `0x401000`.
+  `-e` overrides the entry and `-Ttext` overrides the default base.
+  The linker uses virtual addresses as load addresses. Sections placed on
+  the same page share segment permissions. Script-defined symbols,
+  `MEMORY`, `PHDRS`, separate load addresses, COMDAT groups, TLS, dynamic
+  linking, and PE output are outside this subset.
+- **`objcopy`** accepts `-j` to keep sections and `-R` to remove them.
+  `-O binary` exports selected file-backed allocated sections in load
+  address order, with zero padding for gaps. ELF-to-ELF selection supports
+  relocatable objects and non-allocated sections in static executables.
+- **`strip`** defaults to `--strip-all` (`-s`). `--strip-debug` (`-g`)
+  removes debug sections and preserves relocations needed for linking.
+  It edits x86-64 ELF relocatable objects and static executables in place,
+  or writes one input to a separate file with `-o`. The `objcopy` options
+  `-S` and `-g` apply the same transformations.
+
+### Emulator checkpoint
+
+On Ubuntu 24.04 with QEMU, OVMF, Clang, and LLD installed, run:
+
+```sh
+cargo build --locked --workspace
+python3 fixtures/check-boot.py
+```
+
+The fixture builds a freestanding ELF kernel test with the Rust assembler,
+archiver, linker, strip, and objcopy. Clang and LLD build a stage-zero PE32+
+wrapper for OVMF. QEMU boots the EFI application, enters the Rust-toolchain
+kernel fixture, and verifies the `OSCRAFT_BINUTILS_BOOT` checkpoint and
+debug exit status. The parent oscraft kernel and UEFI loader are still
+roadmap items, so the full operating-system boot remains open.
+
 ## Reference fixtures
 
 The [assembly sources](fixtures/source) produce two relocatable objects, one with an external call relocation, an indexed archive, and a statically linked executable. The generator derives a truncated ELF header, an ELF file with an out-of-bounds section-table offset, and an archive with a partial member header. Rust tests use the checked-in bytes on both hosts. CI regenerates them on Ubuntu, compares them byte for byte, and checks the inspection commands against GNU output.
@@ -113,6 +164,7 @@ git diff --exit-code -- fixtures/reference
 cargo build --locked --workspace
 python3 fixtures/compare-gnu.py
 python3 fixtures/check-production.py
+python3 fixtures/check-static.py
 ```
 
 To run the same generator from another host with Docker:

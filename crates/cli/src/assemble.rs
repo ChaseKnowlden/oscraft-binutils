@@ -583,6 +583,8 @@ impl Assembler {
                 name: name.into(),
                 section: None,
                 global: false,
+                weak: false,
+                absolute: false,
                 kind: 0,
                 value: 0,
                 size: 0,
