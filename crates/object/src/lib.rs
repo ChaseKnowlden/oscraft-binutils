@@ -3,4 +3,6 @@
 
 #![forbid(unsafe_code)]
 
+pub mod archive;
 pub mod elf;
+pub mod relocatable;

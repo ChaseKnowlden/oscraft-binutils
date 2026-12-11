@@ -38,3 +38,5 @@ jobs:
         run: |
           cargo build --locked --workspace
           python3 fixtures/compare-gnu.py
+      - name: Verify GNU object and archive interoperability
+        run: python3 fixtures/check-production.py

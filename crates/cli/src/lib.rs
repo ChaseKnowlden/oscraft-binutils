@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
+mod assemble;
 mod inspect;
+mod produce;
 
 use std::{
     env,
@@ -11,7 +13,8 @@ use std::{
     process::ExitCode,
 };
 
-const ROOT_USAGE: &str = "Usage: oscraft-binutils <readelf|nm|size|objdump> [options] FILE...";
+const ROOT_USAGE: &str =
+    "Usage: oscraft-binutils <readelf|nm|size|objdump|as|ar|ranlib> [options] FILE...";
 
 pub fn run(tool: Option<&str>) -> ExitCode {
     let mut args = env::args_os().skip(1).peekable();
@@ -23,6 +26,21 @@ pub fn run(tool: Option<&str>) -> ExitCode {
         }
         Some(arg) => arg,
     };
+    if let Some(tool @ ("as" | "ar" | "ranlib")) = command.to_str() {
+        if args.peek().is_some_and(help) {
+            return print(produce::usage(tool));
+        }
+        if args.peek().is_some_and(version) {
+            return print(&format!("{tool} {}", env!("CARGO_PKG_VERSION")));
+        }
+        return match produce::run(tool, args) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{tool}: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let Some((name, usage, flags)) = command.to_str().and_then(command_info) else {
         eprintln!(
             "oscraft-binutils: unknown command {}",

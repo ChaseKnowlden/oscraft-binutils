@@ -4,8 +4,8 @@ An original Rust reimplementation of GNU Binutils for oscraft. See the [roadmap]
 
 ## Workspace
 
-- `crates/object` provides the shared, checked ELF64 reader and its borrowed section, symbol, and relocation views.
-- `crates/cli` provides the inspection commands as standalone binaries and as `oscraft-binutils` subcommands.
+- `crates/object` provides checked ELF64 readers, a relocatable ELF64 writer, and ordinary archive readers and writers.
+- `crates/cli` provides the assembler, archive tools, and inspection commands as standalone binaries and as `oscraft-binutils` subcommands.
 
 ## Compatibility baseline
 
@@ -48,7 +48,58 @@ standalone binaries are also available under `target/debug`.
 The commands accept multiple file operands and `--` as the option terminator.
 Use `--help` for each command's usage. The reader supports little-endian x86-64
 ELF64. GNU presentation details, archive inspection, and instruction disassembly
-remain outside this milestone's command subset.
+remain outside the ELF inspection subset.
+
+## Assembling and archiving
+
+```sh
+cargo build --locked --workspace
+target/debug/as --64 -o start.o fixtures/source/start.s
+target/debug/as -o status.o fixtures/source/status.s
+target/debug/ar rcsD libstatus.a status.o
+target/debug/ranlib libstatus.a
+```
+
+`as` reads one UTF-8 Intel-syntax source file or standard input (`-`) and
+writes an x86-64 ELF64 relocatable object. It defaults to `a.out`.
+Diagnostics identify the file, line, and statement column.
+
+- **Source** supports named labels, `#` comments, decimal/hex/binary/octal
+  integers, signed sums, symbol references with an addend, and differences
+  between labels in the same section. The location counter is `.`.
+- **Directives** include `.intel_syntax noprefix`, `.text`, `.data`,
+  `.bss`, `.section` (PROGBITS and NOBITS with `a`, `w`, `x`, and
+  `T` flags), `.globl`/`.global`/`.extern`, `.type`, `.size`,
+  `.byte`, `.word`/`.short`, `.long`/`.int`, `.quad`, `.zero`/
+  `.skip`/`.space`, and `.align`/`.balign`/`.p2align`. Alignment
+  accepts an optional fill byte.
+- **Instructions** cover 32-bit and 64-bit general-purpose register
+  `mov`, `xor`, `and`, `or`, `add`, `sub`, `cmp`, and `test`
+  with register or supported immediate operands, plus `movabs`.
+  `mov` and `lea` support a 64-bit base with a constant displacement or
+  RIP-relative addressing. Also supported are register `push` and `pop`,
+  direct `call` and `jmp`, register-indirect `call` and `jmp`, `je`/
+  `jz`, `jne`/`jnz`, `nop`, `ret`, `syscall`, `sysretq`,
+  `iretq`, `ud2`, `hlt`, `cli`, `sti`, `cld`, `leave`, and `swapgs`.
+- **Relocations** use ELF RELA records. Near branches use 32-bit
+  displacements. Same-section local branches are resolved during assembly.
+  External branches, RIP-relative references, and absolute 32-bit and
+  64-bit references carry relocations for the linker.
+
+`ar` supports replacing or adding members (`r`), appending (`q`),
+deleting (`d`), listing (`t`), printing (`p`), extracting (`x`), and
+rebuilding the index (`s`). Updates are deterministic and indexed by
+default. `c` suppresses the creation notice, `D` selects the default
+deterministic mode, and `S` omits the index on a member update.
+`ranlib [-D] ARCHIVE...` rebuilds GNU-format indexes for defined global,
+weak, and unique symbols from x86-64 ELF64 members. Ordinary archives can
+also contain data members. Thin archives and indexes requiring 64-bit
+archive offsets are outside this subset.
+
+The bootstrap fixture exercises stack setup and external calls. The GNU
+interop check compares section bytes and relocation records, reads and
+updates archives in both directions, and links and runs a program using
+a mixture of Rust and GNU outputs.
 
 ## Reference fixtures
 
@@ -61,6 +112,7 @@ sh fixtures/generate.sh
 git diff --exit-code -- fixtures/reference
 cargo build --locked --workspace
 python3 fixtures/compare-gnu.py
+python3 fixtures/check-production.py
 ```
 
 To run the same generator from another host with Docker:

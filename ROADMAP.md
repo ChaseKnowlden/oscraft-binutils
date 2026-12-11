@@ -23,9 +23,9 @@ The first target is little-endian ELF64 on x86-64, matching the oscraft kernel. 
 
 ## 2. Produce objects and archives
 
-- [ ] Add an ELF relocatable writer for sections, symbols, and relocations.
-- [ ] Implement the first `as` subset, including source locations, labels, expressions, section and alignment directives, and the instructions needed by oscraft startup code. For x86-64, start with GNU assembler Intel syntax and prioritize other dialects based on real inputs.
-- [ ] Implement `ar` and `ranlib` for ordinary archives, deterministic creation, and archive symbol indexes. Cover listing, extraction, and member updates.
+- [x] Add an ELF relocatable writer for sections, symbols, and relocations.
+- [x] Implement the first `as` subset, including source locations, labels, expressions, section and alignment directives, and the instructions exercised by the startup fixture. For x86-64, support the [documented GNU assembler Intel-syntax subset](README.md#assembling-and-archiving) and prioritize other dialects based on real inputs.
+- [x] Implement `ar` and `ranlib` for ordinary archives, deterministic creation, and archive symbol indexes. Cover listing, extraction, and member updates.
 
 **Exit criterion** — GNU tools can inspect and consume objects and indexed archives produced by the Rust tools, and representative assembly fixtures match GNU instruction encodings and relocations.
 
