@@ -50,8 +50,9 @@ The first target is little-endian ELF64 on x86-64, matching the oscraft kernel. 
 
 ## 5. Release and maintain
 
-- [ ] Before the first public release, document installation, supported host and target combinations, and compatibility gaps. Publish versioned source and binaries with release notes.
-- [ ] Gate releases on unit tests, GNU differential tests, mixed-toolchain interoperability, and the oscraft boot smoke test. Fuzz binary parsers and retain regression inputs for failures.
-- [ ] Track startup time, throughput, memory use, and output size on representative workloads. Use measurements to guide optimization.
+- [x] Document [installation](README.md#installation) and target compatibility, and prepare versioned source and binary publication with release notes and checksums.
+- [ ] Publish the first version tag and verify the downloaded release assets.
+- [x] Gate publication on Rust tests, GNU differential tests, mixed-toolchain interoperability, the QEMU/OVMF boot fixture, native package checks, and parser fuzz smoke tests. Preserve failing fuzz inputs as CI artifacts and replay checked-in regressions.
+- [x] Track startup time, throughput, peak memory use, and output size on representative workloads in per-host CI benchmark reports.
 
-**Exit criterion** — A tagged release can be installed from its published artifacts and used to reproduce the documented oscraft build and boot checkpoint.
+**Exit criterion** — A tagged release can be installed from its published artifacts and used to reproduce the documented QEMU/OVMF boot checkpoint. Full oscraft operating-system boot remains tracked in Milestone 3.

@@ -7,11 +7,17 @@ permissions:
 
 jobs:
   rust:
-    name: Rust checks (${{ matrix.os }})
+    name: Rust checks and release package (${{ matrix.target }})
     strategy:
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - os: macos-15
+            target: aarch64-apple-darwin
     runs-on: ${{ matrix.os }}
+    env:
+      RELEASE_TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -22,6 +28,28 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo build --locked --workspace
       - run: cargo test --locked --workspace
+      - run: cargo test --locked --workspace --release
+      - name: Build and install the binary archive
+        run: |
+          cargo build --locked --workspace --release --target "$RELEASE_TARGET"
+          package=$(python3 scripts/package.py --target "$RELEASE_TARGET" --bin-dir "target/$RELEASE_TARGET/release")
+          tar -xzf "$package" -C "$RUNNER_TEMP"
+          bin="$RUNNER_TEMP/$(basename "$package" .tar.gz)/bin"
+          for tool in "$bin"/*; do "$tool" --version; done
+          "$bin/readelf" -h fixtures/reference/static-executable
+          echo "RELEASE_BIN=$bin" >> "$GITHUB_ENV"
+      - name: Measure installed release binaries
+        run: python3 scripts/bench.py --bin-dir "$RELEASE_BIN" > "$RUNNER_TEMP/benchmark.json"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: benchmark-${{ matrix.target }}
+          path: ${{ runner.temp }}/benchmark.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-${{ matrix.target }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
 
   fixtures:
     name: GNU reference fixtures
@@ -36,14 +64,14 @@ jobs:
           git diff --exit-code -- fixtures/reference
       - name: Compare inspection output with GNU
         run: |
-          cargo build --locked --workspace
-          python3 fixtures/compare-gnu.py
+          cargo build --locked --workspace --release
+          python3 fixtures/compare-gnu.py target/release
       - name: Verify GNU object and archive interoperability
-        run: python3 fixtures/check-production.py
+        run: python3 fixtures/check-production.py target/release
       - name: Verify GNU static link and binary interoperability
-        run: python3 fixtures/check-static.py
+        run: python3 fixtures/check-static.py target/release
       - name: Verify disassembly, DWARF, and extended link modes
-        run: python3 fixtures/check-compat.py
+        run: python3 fixtures/check-compat.py target/release
 
   boot:
     name: QEMU OVMF boot fixture
@@ -56,5 +84,76 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf clang lld
-      - run: cargo build --locked --workspace
-      - run: python3 fixtures/check-boot.py
+      - name: Boot with installed release binaries
+        run: |
+          target=x86_64-unknown-linux-gnu
+          cargo build --locked --workspace --release --target "$target"
+          package=$(python3 scripts/package.py --target "$target" --bin-dir "target/$target/release")
+          tar -xzf "$package" -C "$RUNNER_TEMP"
+          python3 fixtures/check-boot.py "$RUNNER_TEMP/$(basename "$package" .tar.gz)/bin"
+
+  fuzz:
+    name: Parser fuzz smoke tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      FUZZ_TOOLCHAIN: nightly-2026-11-25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install pinned fuzzing tools
+        run: |
+          rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal
+          cargo "+$FUZZ_TOOLCHAIN" install cargo-fuzz --version 0.13.2 --locked
+      - name: Seed and fuzz ELF, archives, and DWARF
+        run: |
+          cargo "+$FUZZ_TOOLCHAIN" fetch --locked --manifest-path fuzz/Cargo.toml
+          python3 scripts/seed-fuzz.py
+          for parser in elf archive dwarf; do
+            CARGO_NET_OFFLINE=true cargo "+$FUZZ_TOOLCHAIN" fuzz run "$parser" -- -seed=1337 -runs=3000 -max_len=16384
+          done
+      - name: Capture failing inputs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: parser-fuzz-failures
+          path: fuzz/artifacts/
+          if-no-files-found: ignore
+
+  publish:
+    name: Publish tagged release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [rust, fixtures, boot, fuzz]
+    concurrency:
+      group: release-${{ github.ref }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: package-*
+          path: dist
+          merge-multiple: true
+      - name: Verify version and prepare release files
+        run: |
+          python3 scripts/release-notes.py "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
+          version=${GITHUB_REF_NAME#v}
+          for target in x86_64-unknown-linux-gnu aarch64-apple-darwin; do
+            test -f "dist/oscraft-binutils-$version-$target.tar.gz"
+          done
+          git archive --format=tar.gz --prefix="oscraft-binutils-$version/" \
+            -o "dist/oscraft-binutils-$version-source.tar.gz" "$GITHUB_SHA"
+          (cd dist && sha256sum *.tar.gz > SHA256SUMS)
+      - name: Publish checksummed archives and notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "oscraft-binutils $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/release-notes.md" \
+            dist/*.tar.gz dist/SHA256SUMS

@@ -1,6 +1,6 @@
 //! DWARF line-table reader for linked x86-64 ELF files.
 
-use oscraft_object::elf::Elf;
+use crate::elf::Elf;
 use std::path::{Path, PathBuf};
 
 type Result<T> = std::result::Result<T, &'static str>;
@@ -30,20 +30,30 @@ pub fn lines(elf: &Elf<'_>) -> std::result::Result<Vec<Row>, Box<dyn std::error:
     if elf.header.file_type == 1 && !tables[0].is_empty() {
         return Err("DWARF line lookup requires a linked ELF file".into());
     }
-    let mut section = Bytes(tables[0]);
+    Ok(line_tables(tables[0], tables[1], tables[2])?)
+}
+
+/// Decode the raw sections that supply a linked ELF's DWARF line tables.
+pub fn line_tables(line: &[u8], line_strings: &[u8], debug_strings: &[u8]) -> Result<Vec<Row>> {
+    let mut section = Bytes(line);
     let mut rows = Vec::new();
     while !section.0.is_empty() {
         let length = section.uint(4)?;
         let (length, offset_width) = match length {
             0xffff_ffff => (section.uint(8)?, 8),
-            0xffff_fff0.. => return Err("invalid DWARF unit length".into()),
+            0xffff_fff0.. => return Err("invalid DWARF unit length"),
             length => (length, 4),
         };
         let mut unit = section.take(length)?;
         if length == 0 {
             continue;
         }
-        parse_unit(&mut unit, offset_width, [tables[1], tables[2]], &mut rows)?;
+        parse_unit(
+            &mut unit,
+            offset_width,
+            [line_strings, debug_strings],
+            &mut rows,
+        )?;
     }
     rows.sort_by_key(|row| row.address);
     Ok(rows)

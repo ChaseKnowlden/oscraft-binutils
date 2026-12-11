@@ -4,5 +4,6 @@
 #![forbid(unsafe_code)]
 
 pub mod archive;
+pub mod dwarf;
 pub mod elf;
 pub mod relocatable;

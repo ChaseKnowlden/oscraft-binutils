@@ -192,7 +192,7 @@ pub fn readelf(
     }
     if options.contains(&'L') {
         writeln!(out, "Decoded DWARF line table:")?;
-        for row in crate::dwarf::lines(elf)? {
+        for row in oscraft_object::dwarf::lines(elf)? {
             writeln!(
                 out,
                 "{:#x} {:#x} {}:{}",

@@ -41,7 +41,7 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn std::
     }
     let bytes = fs::read(&file).map_err(|error| format!("{}: {error}", file.display()))?;
     let elf = Elf::parse(&bytes)?;
-    let lines = crate::dwarf::lines(&elf)?;
+    let lines = oscraft_object::dwarf::lines(&elf)?;
     let mut symbols = Vec::new();
     if functions {
         for index in 1..elf.header.section_count {

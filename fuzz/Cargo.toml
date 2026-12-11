@@ -1,0 +1,35 @@
+[package]
+name = "oscraft-binutils-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+oscraft-object = { path = "../crates/object" }
+
+[[bin]]
+name = "elf"
+path = "fuzz_targets/elf.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "archive"
+path = "fuzz_targets/archive.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dwarf"
+path = "fuzz_targets/dwarf.rs"
+test = false
+doc = false
+bench = false

@@ -4,7 +4,6 @@ mod address;
 mod assemble;
 mod demangle;
 mod disasm;
-mod dwarf;
 mod inspect;
 mod link;
 mod link_script;

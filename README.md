@@ -21,6 +21,40 @@ Implement tool behavior in Rust using public format and ABI specifications and o
 
 References include the [ELF gABI](https://gabi.xinuos.com/), the [x86-64 psABI](https://gitlab.com/x86-psABIs/x86-64-ABI), and the [GNU Binutils 2.42 release](https://lists.gnu.org/archive/html/info-gnu/2024-01/msg00016.html).
 
+## Installation
+
+Release archives contain `oscraft-binutils` and the standalone tools under
+`bin/`. Choose the archive for the **host running the tools**. Both archives
+produce and inspect the same little-endian x86-64 ELF64 target files.
+
+| Archive suffix | Verified host |
+| --- | --- |
+| `x86_64-unknown-linux-gnu.tar.gz` | Ubuntu 24.04 on x86-64 |
+| `aarch64-apple-darwin.tar.gz` | macOS 15 on Apple Silicon |
+
+Download the host archive and `SHA256SUMS` from
+[GitHub Releases](https://github.com/ChaseKnowlden/oscraft-binutils/releases).
+Verify the archive before extracting it. This example uses the Apple Silicon
+filename. Substitute the version and host suffix for your download.
+
+```sh
+archive=oscraft-binutils-0.1.0-aarch64-apple-darwin.tar.gz
+awk -v name="$archive" '$2 == name { print }' SHA256SUMS | shasum -a 256 -c -
+mkdir -p "$HOME/.local/opt"
+tar -xzf "$archive" -C "$HOME/.local/opt"
+"$HOME/.local/opt/${archive%.tar.gz}/bin/oscraft-binutils" --version
+```
+
+On Linux, `sha256sum -c -` also accepts the checksum line. Invoke standalone
+tools by their installed paths to keep the system toolchain available.
+
+To install from a source archive or checkout, run from its root with Rustup.
+
+```sh
+cargo install --locked --path crates/cli --root "$HOME/.local/oscraft-binutils"
+"$HOME/.local/oscraft-binutils/bin/oscraft-binutils" --version
+```
+
 ## Build and test
 
 Install Rust with [rustup](https://rustup.rs/). The workspace toolchain file selects Rust, rustfmt, and Clippy.
@@ -31,6 +65,33 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo build --locked --workspace
 cargo test --locked --workspace
 ```
+
+## Releases and benchmarks
+
+CI builds and smoke-tests native packages on each supported host. GNU
+differential checks and mixed-toolchain tests use optimized binaries, and the
+QEMU/OVMF job boots the [fixture](#emulator-checkpoint) with tools extracted
+from a Linux release archive. The release job also requires Rust unit tests
+and the [parser fuzz smoke tests](fuzz/README.md).
+
+A pushed `v<version>` tag triggers publication after all gates pass. The
+tag must match the workspace version in `Cargo.toml`, with a corresponding
+entry in [CHANGELOG.md](CHANGELOG.md). The workflow publishes both host
+archives, a versioned source archive, release notes, and `SHA256SUMS`.
+Branch and pull-request builds make the tested packages available as CI artifacts.
+
+Run the benchmark suite on an installed package or a local release build.
+
+```sh
+cargo build --locked --workspace --release
+python3 scripts/bench.py --bin-dir target/release
+```
+
+The JSON report records median wall time, input throughput, maximum child
+peak RSS, and output bytes for startup, ELF inspection, archive listing,
+static linking, and raw image export. It includes warmups and sample counts.
+CI retains one report per release host. Compare reports from the same host
+and configuration when evaluating an optimization.
 
 ## ELF inspection commands
 
