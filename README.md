@@ -25,18 +25,17 @@ References include the [ELF gABI](https://gabi.xinuos.com/), the [x86-64 psABI](
 
 ### Install into the LFS tools directory
 
-On Linux, run `install.sh` from the top level of the extracted release archive.
-Use an account with write access to `/mnt/lfs/tools` or permission to create it.
+On Linux, install Rust with Rustup and run the installer from a source archive
+or checkout. Run it as a user with write access to `/mnt/lfs/tools` or
+permission to create that directory.
 
 ~~~sh
-./install.sh
+./scripts/install.sh
 /mnt/lfs/tools/bin/oscraft-binutils --version
 ~~~
 
-The installer copies the prebuilt executables into `/mnt/lfs/tools/bin`.
-From a source archive or checkout, the same command builds and installs the
-tools using the workspace's pinned Rust toolchain. Install Rustup first for a
-source build.
+The installer builds and installs `oscraft-binutils` and all standalone tools
+under `/mnt/lfs/tools/bin`.
 
 ### Use a prebuilt Linux archive
 

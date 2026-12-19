@@ -6,13 +6,6 @@ if [ "$(uname -s)" != Linux ]; then
     exit 1
 fi
 
-cd "$(dirname "$0")"
-prefix=/mnt/lfs/tools
-
-if [ -d bin ]; then
-    install -d "$prefix/bin"
-    exec install -m 755 bin/* "$prefix/bin/"
-fi
-
 # Run Cargo from the workspace so rustup selects the pinned toolchain.
-exec cargo install --locked --path crates/cli --root "$prefix"
+cd "$(dirname "$0")/.."
+exec cargo install --locked --path crates/cli --root /mnt/lfs/tools
