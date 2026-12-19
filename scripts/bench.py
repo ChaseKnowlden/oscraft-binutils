@@ -23,7 +23,8 @@ def sample(argv, stdout):
     seconds = (perf_counter_ns() - start) / 1_000_000_000
     if process.returncode:
         raise subprocess.CalledProcessError(process.returncode, argv)
-    return seconds, 1024 * usage.ru_maxrss
+    rss_bytes = usage.ru_maxrss if platform.system() == "Darwin" else 1024 * usage.ru_maxrss
+    return seconds, rss_bytes
 
 
 def main():
